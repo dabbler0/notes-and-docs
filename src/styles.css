@@ -3530,6 +3530,46 @@ select {
   background: var(--surface-2);
 }
 
+/* `table`/`table_row`/`table_cell`/`table_header` (`pmSchema.ts`'s own
+   `tableNodes()` call) — `prosemirror-tables/style/tables.css` (imported
+   in `main.tsx`) already supplies the mechanics every one of these rules
+   would otherwise have to reinvent (the scrollable `.tableWrapper`, the
+   drag handle's own hit area, the selected-cell overlay, defaulting every
+   un-resized column to an equal share of the table's width via
+   `table-layout: fixed` with no explicit `colwidth` at all — "equal by
+   default" is exactly what that layout algorithm already does) — this is
+   only the app's own visual skin on top of it: real borders (its own base
+   CSS draws none at all) and this app's own palette instead of its
+   hardcoded placeholder colors. */
+.pm-editor-root .ProseMirror .tableWrapper {
+  margin: 1em 0;
+}
+
+.pm-editor-root .ProseMirror td,
+.pm-editor-root .ProseMirror th {
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+}
+
+.pm-editor-root .ProseMirror th {
+  background: var(--surface-2);
+  font-weight: 700;
+  text-align: left;
+}
+
+.pm-editor-root .ProseMirror td > :last-child,
+.pm-editor-root .ProseMirror th > :last-child {
+  margin-bottom: 0;
+}
+
+.pm-editor-root .ProseMirror .column-resize-handle {
+  background-color: var(--accent);
+}
+
+.pm-editor-root .ProseMirror .selectedCell:after {
+  background: color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
 /* `slide_break`/`fragment_break` dividers (`pmNodeViews.ts`'s shared
    `createDividerView`) — a slideshow-only pair of nodes living directly in
    the shared essay schema (`pmSchema.ts`'s own doc comment): a plain

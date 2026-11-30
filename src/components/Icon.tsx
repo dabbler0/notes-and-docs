@@ -53,6 +53,11 @@ export type IconName =
   | 'outline'
   | 'slideshow'
   | 'more'
+  | 'table'
+  | 'row-insert'
+  | 'column-insert'
+  | 'row-delete'
+  | 'column-delete'
 
 const STROKE = { fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const }
 
@@ -454,6 +459,58 @@ export function Icon({ name, size = 18, className }: { name: IconName; size?: nu
           <text x="12" y="17" fontSize="17" fontFamily="Arial, Helvetica, sans-serif" fontWeight="700" textAnchor="middle" fill="currentColor" stroke="none" strokeWidth="0">
             #
           </text>
+        </svg>
+      )
+    case 'table':
+      return (
+        <svg {...props} {...STROKE}>
+          <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" />
+          <line x1="3.5" y1="10" x2="20.5" y2="10" />
+          <line x1="3.5" y1="15" x2="20.5" y2="15" />
+          <line x1="9.5" y1="4.5" x2="9.5" y2="19.5" />
+          <line x1="15" y1="4.5" x2="15" y2="19.5" />
+        </svg>
+      )
+    case 'row-insert':
+      // A table's two rows (same proportions as 'table' above, just one
+      // column) with a "+" beside the one being inserted — shared, mirrored
+      // via `className`/CSS by the toolbar itself, for both "add row above"
+      // and "add row below" (no separate up/down variant needed).
+      return (
+        <svg {...props} {...STROKE}>
+          <rect x="3.5" y="5.5" width="12" height="13" rx="1.5" />
+          <line x1="3.5" y1="12" x2="15.5" y2="12" />
+          <line x1="20" y1="8" x2="20" y2="16" />
+          <line x1="16" y1="12" x2="20" y2="12" />
+        </svg>
+      )
+    case 'column-insert':
+      // The same two-cells-plus-"+" composition as 'row-insert', rotated —
+      // a column, not a row, being inserted.
+      return (
+        <svg {...props} {...STROKE}>
+          <rect x="5.5" y="3.5" width="13" height="12" rx="1.5" />
+          <line x1="12" y1="3.5" x2="12" y2="15.5" />
+          <line x1="8" y1="20" x2="16" y2="20" />
+          <line x1="12" y1="16" x2="12" y2="20" />
+        </svg>
+      )
+    case 'row-delete':
+      return (
+        <svg {...props} {...STROKE}>
+          <rect x="3.5" y="5.5" width="12" height="13" rx="1.5" />
+          <line x1="3.5" y1="12" x2="15.5" y2="12" />
+          <line x1="17.5" y1="9.5" x2="21.5" y2="14.5" />
+          <line x1="21.5" y1="9.5" x2="17.5" y2="14.5" />
+        </svg>
+      )
+    case 'column-delete':
+      return (
+        <svg {...props} {...STROKE}>
+          <rect x="5.5" y="3.5" width="13" height="12" rx="1.5" />
+          <line x1="12" y1="3.5" x2="12" y2="15.5" />
+          <line x1="9.5" y1="17.5" x2="14.5" y2="21.5" />
+          <line x1="14.5" y1="17.5" x2="9.5" y2="21.5" />
         </svg>
       )
   }

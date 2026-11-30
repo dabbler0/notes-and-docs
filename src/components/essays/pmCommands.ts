@@ -197,6 +197,39 @@ export function insertSourceLink(view: EditorView, source: Source, linkText: str
 }
 
 /**
+ * Inserts a brand-new `rows` x `cols` table at the current selection — the
+ * toolbar's "Insert table" button, in both the essay and slideshow editors.
+ * Every cell starts as one empty paragraph (the minimum `cellContent`
+ * requires — `pmSchema.ts`'s own `tableNodes()` call) and plain `table_cell`
+ * throughout, deliberately no `table_header` row: this app has no toolbar
+ * concept of "promote this row to a header" yet (`prosemirror-tables`' own
+ * `toggleHeaderRow` is there if that's ever wanted), so starting with one
+ * would only mean an immediately-inconsistent-looking first row with no way
+ * to undo that distinction short of recreating the table.
+ *
+ * `table` is a real, non-atom block (unlike `slide_break`/`fragment_break` —
+ * see `insertDivider`'s own doc comment on why atoms need special post-
+ * insert positioning) with genuinely editable content inside it, so
+ * `replaceSelectionWith` alone is enough — same as `insertQuoteBlock`'s own
+ * blockquote insertion — for ProseMirror to land the selection somewhere
+ * sensible afterward (its first cell) without any extra positioning logic.
+ */
+export function insertTable(view: EditorView, rows = 3, cols = 3): void {
+  const { state } = view
+  const emptyCell = () => essaySchema.nodes.table_cell.create(null, essaySchema.nodes.paragraph.create())
+  const rowNodes: PMNode[] = []
+  for (let r = 0; r < rows; r++) {
+    const cells: PMNode[] = []
+    for (let c = 0; c < cols; c++) cells.push(emptyCell())
+    rowNodes.push(essaySchema.nodes.table_row.create(null, cells))
+  }
+  const tableNode = essaySchema.nodes.table.create(null, rowNodes)
+  const tr = state.tr.replaceSelectionWith(tableNode, false)
+  view.dispatch(tr)
+  view.focus()
+}
+
+/**
  * "Split into subsection": promotes the current selection into a new
  * child `section` right at that position — the structural-editing
  * counterpart to the old app's `beginSplit` (which sliced the live shard's

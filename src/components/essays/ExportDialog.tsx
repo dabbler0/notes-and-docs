@@ -273,6 +273,10 @@ export function ExportDialog({ essay, nodeMap, doc, onClose }: { essay: Essay; n
         .print-title-rule { border: none; border-top: 4px solid #1a1a1a; margin: 0 0 32px; }
         .print-section-rule { border: none; border-top: 1px solid #bbb; margin: 0 0 28px; }
         blockquote { border-left: 3px solid #999; margin: 1em 0; padding-left: 1em; color: #444; }
+        table { border-collapse: collapse; table-layout: fixed; width: 100%; margin: 1em 0; }
+        td, th { border: 1px solid #999; padding: 0.3em 0.6em; text-align: left; vertical-align: top; }
+        th { background: #f0f0f0; }
+        td > p:last-child, th > p:last-child { margin-bottom: 0; }
         .katex-display { margin: 1em 0; }
         /* The abstract (see addPrintChrome's own doc comment) — smaller
            type, indented in from both sides, same treatment in every

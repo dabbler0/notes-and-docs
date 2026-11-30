@@ -5,7 +5,9 @@ import { baseKeymap, chainCommands, toggleMark } from 'prosemirror-commands'
 import { keymap } from 'prosemirror-keymap'
 import { history, undo, redo } from 'prosemirror-history'
 import { splitListItem, sinkListItem } from 'prosemirror-schema-list'
+import { columnResizing, tableEditing, fixTables, goToNextCell } from 'prosemirror-tables'
 import { Node as PMNode } from 'prosemirror-model'
+import { Plugin } from 'prosemirror-state'
 import { essaySchema, essayDocFromJSON } from '../../lib/pmSchema'
 import { saveEssay } from '../../models/essaysRepo'
 import { createCitationView, SectionView, FootnoteView, CommentThreadView, createMathView, SlideBreakView, FragmentBreakView } from './pmNodeViews'
@@ -96,6 +98,28 @@ export function stripCollapsedAttrs(node: unknown): unknown {
   return next
 }
 
+/**
+ * `prosemirror-tables`' own recommended self-repair plugin — an
+ * `appendTransaction` that calls the package's own `fixTables` after every
+ * transaction, patching up a table a *different* transaction just left
+ * malformed (mismatched row lengths, an overlapping row/colspan) back into
+ * a well-formed one. The main real source of a malformed table in this
+ * editor is paste: pasted HTML from outside this app (a spreadsheet, a
+ * webpage) can carry a `<table>` whose rows don't all have the same number
+ * of cells, which ProseMirror's own generic paste-slice insertion doesn't
+ * itself guarantee stays rectangular once merged into a document; every
+ * table built by this app's own `insertTable`/row-and-column commands
+ * (`pmCommands.ts`) is already well-formed on its own and never needs this,
+ * but it costs nothing to leave running at all times as a safety net.
+ */
+function createTableFixPlugin(): Plugin {
+  return new Plugin({
+    appendTransaction(_trs, oldState, newState) {
+      return fixTables(newState, oldState)
+    },
+  })
+}
+
 export function PMEssayEditor({
   record,
   sources,
@@ -104,6 +128,7 @@ export function PMEssayEditor({
   onViewReady,
   onViewDestroyed,
   onDocChanged,
+  onSelectionChanged,
   onSave,
 }: {
   record: PMDocHost
@@ -115,6 +140,8 @@ export function PMEssayEditor({
   onViewReady?: (view: EditorView) => void
   onViewDestroyed?: () => void
   onDocChanged?: (doc: PMNode) => void
+  /** Fires on *every* dispatched transaction, doc-changing or not (unlike `onDocChanged`) — specifically so a caller can react to the selection having moved in or out of a table (`prosemirror-tables`' own `isInTable`) to show/hide its own table-editing toolbar row, which a plain cursor move (no doc change at all) needs to update just as much as a real edit does. */
+  onSelectionChanged?: (view: EditorView) => void
   /** How to persist `record` once its `doc`/`updatedAt` have already been updated in place — defaults to `saveEssay`, so every existing essay caller (which never passes this) keeps its exact old behavior. `SlideshowWorkspace.tsx` passes `saveSlideshow` instead. */
   onSave?: (record: PMDocHost) => void
 }) {
@@ -130,6 +157,8 @@ export function PMEssayEditor({
 
   const onSaveRef = useRef(onSave)
   onSaveRef.current = onSave
+  const onSelectionChangedRef = useRef(onSelectionChanged)
+  onSelectionChangedRef.current = onSelectionChanged
 
   useEffect(() => {
     if (!containerRef.current) return
@@ -183,15 +212,32 @@ export function PMEssayEditor({
           // Declines outside a list item, leaving Shift-Enter's own
           // unbound (default browser) behavior untouched everywhere else.
           'Shift-Enter': splitListItemParagraph,
-          // Captured unconditionally — even outside a list, Tab's default
-          // browser behavior (moving focus to the next focusable element
-          // entirely out of the editor) is worse than doing nothing, so
-          // the fallback below always returns true once `sinkListItem`
-          // itself declines.
+          // Captured unconditionally — even outside a list or table, Tab's
+          // default browser behavior (moving focus to the next focusable
+          // element entirely out of the editor) is worse than doing
+          // nothing, so the fallback below always returns true once both
+          // `goToNextCell`/`sinkListItem` have declined. Inside a table,
+          // `goToNextCell(1)` (prosemirror-tables) — move to the next
+          // cell, wrapping to the next row — takes priority over
+          // `sinkListItem`: a list nested inside a table cell is the
+          // unusual case, a table cell is never itself nested inside a
+          // list item (`pmSchema.ts`'s own `list_item.content` doesn't
+          // allow a bare `table_cell`/`table_row`), so this ordering never
+          // actually has to choose between the two for the same selection.
           Tab: (state, dispatch, view) => {
+            if (goToNextCell(1)(state, dispatch)) return true
             const sink = sinkListItem(essaySchema.nodes.list_item)
             if (sink(state, dispatch, view)) return true
             return true
+          },
+          // Unlike Tab above, no "always swallow it" fallback — this app
+          // has no Shift-Tab-driven outdent of its own (list outdenting is
+          // toolbar/`liftListItem`-only, never bound to a key), so outside
+          // a table this stays exactly as unbound as it already was,
+          // falling through to the browser's own default.
+          'Shift-Tab': (state, dispatch) => {
+            if (goToNextCell(-1)(state, dispatch)) return true
+            return false
           },
           'Mod-Shift-k': () => {
             onCiteShortcutRef.current?.()
@@ -211,6 +257,16 @@ export function PMEssayEditor({
         createListInputRules(),
         createActiveSectionPlugin(),
         createSectionIdDedupePlugin(),
+        // Column-drag resizing (registers `table`'s own NodeView — a
+        // scrollable wrapper + `<colgroup>` — automatically; see
+        // `pmSchema.ts`'s own doc comment on why `nodeViews` below needs
+        // no explicit `table` entry of its own) and cell-range
+        // selection/copy-paste — `tableEditing()`'s own doc comment
+        // recommends keeping it near the end of the plugin list, since it
+        // handles mouse/arrow-key events broadly.
+        columnResizing(),
+        tableEditing(),
+        createTableFixPlugin(),
       ],
     })
 
@@ -287,11 +343,13 @@ export function PMEssayEditor({
           // mode explicitly keeps enabled.
           scheduleSave(newState.doc)
         }
+        onSelectionChangedRef.current?.(view)
       },
     })
 
     onViewReady?.(view)
     onDocChanged?.(doc)
+    onSelectionChangedRef.current?.(view)
     return () => {
       window.clearTimeout(saveTimer)
       view.destroy()

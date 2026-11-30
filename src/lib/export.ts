@@ -480,9 +480,72 @@ function blockToMarkdownPm(node: PMNode, fnCtx: PmMarkdownFootnoteCtx): string {
       return listToMarkdownPm(node, fnCtx, 0)
     case 'math_block':
       return `$$\n${node.attrs.latex}\n$$`
+    case 'table':
+      return tableToMarkdownPm(node, fnCtx)
     default:
       return ''
   }
+}
+
+/**
+ * `table` -> a GFM-style pipe table — every row rendered the same way
+ * regardless of whether its own cells are `table_cell` or `table_header`
+ * (`pmSchema.ts`'s own `tableNodes()` call): this app's own `insertTable`
+ * (`pmCommands.ts`) never creates a `table_header` row at all (no "promote
+ * to header" toolbar action exists yet — see that function's own doc
+ * comment), so treating the *first* row as the header, unconditionally,
+ * is both the one real GFM syntax requires (a pipe table always needs
+ * exactly one header row, with its own `| --- |` separator right beneath)
+ * and — since a table's first row is, in the overwhelming majority of real
+ * tables, already a logical header whether or not it was ever explicitly
+ * marked as one — a reasonable rendering even on the rare table where it
+ * isn't. `markdownToHtml`'s own matching table parser round-trips this
+ * exact shape back (always `<thead>` for line one, always `<tbody>` for
+ * the rest), so nothing downstream needs to know the difference either.
+ *
+ * A cell's own content can be more than one block, or a block this format
+ * has no multi-line representation for at all inside a single pipe-table
+ * row (a nested list, blockquote, or table — this schema's own
+ * `cellContent` allows every one of those, for real WYSIWYG editing) —
+ * flattened here into that one row's own single line: each child block
+ * still gets its own `blockToMarkdownPm` rendering (so inline formatting,
+ * citations, footnotes, nested tables' own cells, etc. all still render
+ * correctly as text), but multiple blocks/any internal line breaks are
+ * joined with a plain space rather than kept as real structure, and a
+ * literal `|` is backslash-escaped (`splitMarkdownTableRow`'s own matching
+ * unescape, `markdownToHtml`) so it can never be misread as another
+ * column boundary. A deliberate, understood degradation on export only —
+ * the live document itself (`Slideshow.doc`/`Essay.doc`) keeps the real,
+ * fully nested structure regardless of what this renders it down to.
+ * `colspan`/`rowspan` (prosemirror-tables' own cell attrs) are likewise
+ * not representable in plain pipe-table syntax at all and are silently
+ * ignored here — acceptable since nothing in this app's own toolbar ever
+ * creates a cell with either set to anything but 1 in the first place
+ * (`insertTable`); a pasted table that did would still export, just with
+ * each of its cells as its own separate column, visually unmerged.
+ */
+function tableToMarkdownPm(table: PMNode, fnCtx: PmMarkdownFootnoteCtx): string {
+  const rows: string[][] = []
+  table.forEach((row) => {
+    const cells: string[] = []
+    row.forEach((cell) => {
+      const blocks: string[] = []
+      cell.forEach((child) => blocks.push(blockToMarkdownPm(child, fnCtx)))
+      cells.push(
+        blocks
+          .join(' ')
+          .replace(/\s*\n+\s*/g, ' ')
+          .replace(/\|/g, '\\|')
+          .trim(),
+      )
+    })
+    rows.push(cells)
+  })
+  if (rows.length === 0) return ''
+  const colCount = Math.max(...rows.map((r) => r.length))
+  const padded = rows.map((r) => [...r, ...Array(Math.max(0, colCount - r.length)).fill('')])
+  const lines = [`| ${padded[0].join(' | ')} |`, `| ${Array(colCount).fill('---').join(' | ')} |`, ...padded.slice(1).map((r) => `| ${r.join(' | ')} |`)]
+  return lines.join('\n')
 }
 
 /** The PM-doc equivalent of `essayToMarkdown` above — see this section's own doc comment for why the output shape has to match exactly. `title` is `Essay.title` (kept as separate essay metadata, same as always); `doc`'s own root `section` is walked at depth 0 (its own `section_title` text is never rendered — same as the old root `EssayNode.title` never was), every nested `section` one level deeper. */
@@ -630,6 +693,45 @@ function footnoteDisplayNumber(label: string): string {
   return m ? m[1] : label
 }
 
+/**
+ * Splits one GFM-style pipe-table row (`blockToMarkdownPm`'s own `'table'`
+ * case, below) back into its own cells — a backslash-escaped pipe (`\|`,
+ * that same case's own escaping of a literal `|` inside cell text, since
+ * the bare character would otherwise read as another column boundary)
+ * unescapes back to a literal `|`; anything else at the top level splits.
+ * Leading/trailing `|`s (both the opening and closing column, by this
+ * app's own convention — see that same case) are stripped first.
+ */
+function splitMarkdownTableRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '')
+  const cells: string[] = []
+  let current = ''
+  for (let i = 0; i < trimmed.length; i++) {
+    if (trimmed[i] === '\\' && trimmed[i + 1] === '|') {
+      current += '|'
+      i++
+    } else if (trimmed[i] === '|') {
+      cells.push(current.trim())
+      current = ''
+    } else {
+      current += trimmed[i]
+    }
+  }
+  cells.push(current.trim())
+  return cells
+}
+
+/** The `| --- | --- |`-shaped row `blockToMarkdownPm`'s own `'table'` case always emits right after the header row — meaningless on its own once parsed, just the GFM syntax a real header row needs beneath it. */
+function isMarkdownTableSeparatorRow(line: string): boolean {
+  return splitMarkdownTableRow(line).every((cell) => /^:?-{3,}:?$/.test(cell))
+}
+
+/** A pipe-table row candidate — not a *guaranteed* one (a non-table paragraph that happens to start and end with `|` would also match, same ambiguity real GFM parsers accept), same "good enough to round-trip this app's own output" scope the rest of this function already keeps to. */
+function looksLikeMarkdownTableRow(line: string): boolean {
+  const t = line.trim()
+  return t.startsWith('|') && t.endsWith('|') && t.length > 1
+}
+
 /** A small, deliberately narrow Markdown->HTML renderer — just enough to round-trip what essayToMarkdown() itself produces, for the "render the Markdown, then print it" PDF path. Not a general Markdown parser. */
 export function markdownToHtml(md: string): string {
   const out: string[] = []
@@ -654,13 +756,33 @@ export function markdownToHtml(md: string): string {
       paragraph = []
     }
   }
-  // Every other block type ends whatever list was open, same as a blank
-  // line does in real Markdown — `flush()` alone only ever deals with an
-  // in-progress paragraph, so every branch below but the list one itself
-  // calls this instead.
+  // `blockToMarkdownPm`'s own `'table'` case's output, one pipe-table row
+  // per line, held here until a non-table-row line ends it (same "collect
+  // raw lines, render them all at once" shape `mathBlockLines` already
+  // uses, just closed implicitly by whatever line *doesn't* match, rather
+  // than an explicit closing marker like `$$`). The first line is always
+  // the header row, the second always that header's own `| --- | --- |`
+  // separator (both unconditionally true of anything this app's own
+  // exporter ever produces); every table always has the one, and ends
+  // with the other skipped on the way into `<thead>`/`<tbody>`.
+  let tableLines: string[] = []
+  const flushTable = () => {
+    if (tableLines.length === 0) return
+    const headerCells = splitMarkdownTableRow(tableLines[0])
+    const bodyLines = tableLines.slice(1).filter((l) => !isMarkdownTableSeparatorRow(l))
+    const thead = `<tr>${headerCells.map((c) => `<th>${inlineMarkdownToHtml(c)}</th>`).join('')}</tr>`
+    const tbody = bodyLines.map((l) => `<tr>${splitMarkdownTableRow(l).map((c) => `<td>${inlineMarkdownToHtml(c)}</td>`).join('')}</tr>`).join('')
+    out.push(`<table><thead>${thead}</thead><tbody>${tbody}</tbody></table>`)
+    tableLines = []
+  }
+  // Every other block type ends whatever list/table was open, same as a
+  // blank line does in real Markdown — `flush()` alone only ever deals
+  // with an in-progress paragraph, so every branch below but the list/
+  // table ones themselves calls this instead.
   const endBlock = () => {
     flush()
     closeListsTo(-1)
+    flushTable()
   }
   for (const line of md.split('\n')) {
     if (mathBlockLines !== null) {
@@ -672,6 +794,16 @@ export function markdownToHtml(md: string): string {
       }
       continue
     }
+    if (looksLikeMarkdownTableRow(line)) {
+      flush()
+      tableLines.push(line)
+      continue
+    }
+    // The first line that isn't itself a table row ends whatever table was
+    // open — same "nothing but a real closing marker keeps a `$$` block
+    // open, anything else at all ends a list/table" asymmetry `mathBlockLines`
+    // doesn't share with these.
+    flushTable()
     if (line.trim() === '$$') {
       endBlock()
       mathBlockLines = []
@@ -1487,9 +1619,51 @@ function blockToLatexPm(node: PMNode, ctx: PmLatexCtx): string {
       return listToLatexPm(node, ctx)
     case 'math_block':
       return `\\[\n${node.attrs.latex}\n\\]`
+    case 'table':
+      return tableToLatexPm(node, ctx)
     default:
       return ''
   }
+}
+
+/**
+ * `table` -> a plain `tabular` environment, every column left-aligned with
+ * a rule on every side (`{|l|l|...|}`) and `\hline` under every row,
+ * including the header — the one LaTeX table style simple enough not to
+ * need its own package (`booktabs`, `tabularx`, …) beyond what
+ * `\documentclass{article}` already provides. No bold/shaded first row the
+ * way the Markdown/print-HTML renderings give one (`tableToMarkdownPm`'s
+ * own doc comment) — LaTeX's own table conventions don't share that same
+ * "first row reads as a header by default" expectation, and there's
+ * nothing here (same reasoning as that function) distinguishing a real
+ * `table_header` row from a plain one to decide `\textbf{}`-wrapping it by
+ * anyway. Same cell-flattening/colspan-rowspan-ignoring scope cut as the
+ * Markdown rendering, for the same reasons: `\multicolumn`/`\multirow`
+ * would be the real LaTeX equivalent, not worth building for cell shapes
+ * nothing in this app's own toolbar ever creates.
+ */
+function tableToLatexPm(table: PMNode, ctx: PmLatexCtx): string {
+  const rows: string[][] = []
+  table.forEach((row) => {
+    const cells: string[] = []
+    row.forEach((cell) => {
+      const blocks: string[] = []
+      cell.forEach((child) => blocks.push(blockToLatexPm(child, ctx)))
+      cells.push(
+        blocks
+          .join(' ')
+          .replace(/\s*\n+\s*/g, ' ')
+          .trim(),
+      )
+    })
+    rows.push(cells)
+  })
+  if (rows.length === 0) return ''
+  const colCount = Math.max(...rows.map((r) => r.length))
+  const padded = rows.map((r) => [...r, ...Array(Math.max(0, colCount - r.length)).fill('')])
+  const colSpec = `|${'l|'.repeat(colCount)}`
+  const body = padded.map((r) => `${r.join(' & ')} \\\\ \\hline`)
+  return `\\begin{tabular}{${colSpec}}\n\\hline\n${body.join('\n')}\n\\end{tabular}`
 }
 
 /** The PM-doc equivalent of `essayToLatex` above — same document shape (`\documentclass{article}` + `natbib`/`biblatex` depending on `citeCommand`), same abstract special-case: the root section's own *first* `section`-type child, if its title is exactly "Abstract" (`isAbstractTitle`), becomes a plain `\abstract{}` macro argument (its own text content only, not the block-level structure a normal section's subsections could produce) rather than a numbered `\section{}`, the same structural exception `addPrintChrome`/`pmEssayToMarkdown` both make for it. */

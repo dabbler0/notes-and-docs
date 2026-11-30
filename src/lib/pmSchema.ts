@@ -1,4 +1,5 @@
 import { Schema, Node as PMNode, type NodeSpec, type MarkSpec } from 'prosemirror-model'
+import { tableNodes } from 'prosemirror-tables'
 
 /**
  * Ported verbatim from the standalone prototype (`pm-editor/src/schema.ts`
@@ -136,7 +137,7 @@ const nodes: Record<string, NodeSpec> = {
     // inside a blockquote; `insertQuoteBlock`/`insertQuoteInline`
     // (pmCommands.ts) and every existing stored blockquote still fit this
     // exactly as well as the old paragraph-only content did.
-    content: '(paragraph | bullet_list | ordered_list)+',
+    content: '(paragraph | bullet_list | ordered_list | table)+',
     group: 'block',
     defining: true,
     parseDOM: [{ tag: 'blockquote' }],
@@ -388,6 +389,33 @@ const nodes: Record<string, NodeSpec> = {
       ]
     },
   },
+
+  /**
+   * `table`/`table_row`/`table_cell`/`table_header` — built by
+   * `prosemirror-tables`' own `tableNodes()` rather than hand-written here
+   * (its `colspan`/`rowspan`/`colwidth` attrs and DOM (de)serialization are
+   * exactly what its own `columnResizing`/`tableEditing` plugins
+   * (`PMEssayEditor.tsx`) expect, and are nontrivial enough — column-width
+   * persistence on resize, chief among them — not worth re-deriving).
+   * `table` joins the `block` group, same as every other block-level node
+   * here, so it's already valid directly in a section's own body, inside a
+   * `list_item` (`content: "paragraph block*"`), and — now that
+   * `blockquote`'s own content expression was widened for it, right above
+   * — inside a blockquote too. `cellContent` explicitly spells out the
+   * block types a cell can directly hold, rather than reusing the whole
+   * `block` group wholesale: everything an ordinary prose block can be
+   * (including, deliberately, `table` itself — a cell holding its own
+   * nested table is a real, supported case, not an accident of a
+   * permissive content expression) *except* `section`/`slide_break`/
+   * `fragment_break`, none of which make structural sense owned by a
+   * single cell (a numbered subsection, or a slide/fragment boundary,
+   * cannot sensibly live "inside one cell of a table").
+   */
+  ...tableNodes({
+    tableGroup: 'block',
+    cellContent: '(paragraph | blockquote | bullet_list | ordered_list | math_block | table)+',
+    cellAttributes: {},
+  }),
 }
 
 const marks: Record<string, MarkSpec> = {

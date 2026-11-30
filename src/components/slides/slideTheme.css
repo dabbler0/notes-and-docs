@@ -164,6 +164,32 @@
   margin-bottom: 0;
 }
 
+/** A `table` (`slideSerializer.ts`'s `renderBodyBlock`) — plain bordered grid, header row shaded, same equal-column-width default (no explicit `width`/`colgroup` at all — `table-layout: fixed` spreads every column evenly unless a stored `colwidth` says otherwise) the live editor's own `.pm-editor-root .ProseMirror table` (`styles.css`) already defaults to. */
+.slide-body table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  margin: 0.3em 0 0.8em;
+}
+
+.slide-body td,
+.slide-body th {
+  border: 1px solid var(--slide-rule);
+  padding: 0.3em 0.5em;
+  text-align: left;
+  vertical-align: top;
+}
+
+.slide-body th {
+  background: color-mix(in srgb, var(--slide-rule) 35%, transparent);
+  font-weight: 700;
+}
+
+.slide-body td > :last-child,
+.slide-body th > :last-child {
+  margin-bottom: 0;
+}
+
 /** A citation's own rendered label (`slideSerializer.ts`'s `renderCitationLabel`) — accent-colored and a touch bolder than surrounding text, so it reads as a distinct, structured reference rather than ordinary prose, both inline in the body and inside `.slide-citation-footer` below (its own more specific selector match here wins over that block's plain `color: var(--slide-muted)`). */
 .slide-citation-label {
   color: var(--slide-accent);

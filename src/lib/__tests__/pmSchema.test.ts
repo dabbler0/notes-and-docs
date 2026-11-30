@@ -1,8 +1,21 @@
+import { Node as PMNode } from 'prosemirror-model'
 import { describe, expect, it } from 'vitest'
 import { essayDocFromJSON, essaySchema } from '../pmSchema'
 
 function docWith(content: unknown[]): unknown {
   return { type: 'doc', content: [{ type: 'section', attrs: { id: 'root' }, content: [{ type: 'section_title', content: [{ type: 'text', text: 'Essay' }] }, ...content] }] }
+}
+
+function paragraph(text = ''): unknown {
+  return { type: 'paragraph', content: text ? [{ type: 'text', text }] : [] }
+}
+
+/** A plain `rows` x `cols` grid of `table_cell`s, each one paragraph — same shape `insertTable` (pmCommands.ts) itself builds. */
+function table(rows: unknown[][]): unknown {
+  return {
+    type: 'table',
+    content: rows.map((cells) => ({ type: 'table_row', content: cells.map((content) => ({ type: 'table_cell', content: [content] })) })),
+  }
 }
 
 describe('essayDocFromJSON', () => {
@@ -125,5 +138,48 @@ describe('essayDocFromJSON', () => {
     })
     expect(sawStrong).toBe(true)
     expect(sawQuoteInline).toBe(false)
+  })
+})
+
+describe('table nesting (prosemirror-tables, via tableNodes())', () => {
+  it('is valid directly in a section\'s own body, right alongside ordinary blocks', () => {
+    const doc = docWith([paragraph('before'), table([[paragraph('a'), paragraph('b')]]), paragraph('after')])
+    const result = PMNode.fromJSON(essaySchema, doc)
+    expect(result.textContent).toContain('beforeabafter')
+  })
+
+  it('is valid inside a blockquote, alongside the paragraph/list shortcuts it already allows', () => {
+    const doc = docWith([{ type: 'blockquote', content: [paragraph('quoted'), table([[paragraph('x')]])] }])
+    expect(() => PMNode.fromJSON(essaySchema, doc)).not.toThrow()
+  })
+
+  it('is valid inside a list item', () => {
+    const doc = docWith([{ type: 'bullet_list', content: [{ type: 'list_item', content: [paragraph('item'), table([[paragraph('x')]])] }] }])
+    expect(() => PMNode.fromJSON(essaySchema, doc)).not.toThrow()
+  })
+
+  it('is valid nested inside its own cell — a table-in-a-table', () => {
+    const inner = table([[paragraph('inner')]])
+    const outer = table([[inner]])
+    const doc = docWith([outer])
+    const result = PMNode.fromJSON(essaySchema, doc)
+    let innerTables = 0
+    result.descendants((n) => {
+      if (n.type.name === 'table') innerTables++
+    })
+    expect(innerTables).toBe(2)
+  })
+
+  it('a cell can hold a blockquote or a list, not only a paragraph', () => {
+    const doc = docWith([
+      table([[{ type: 'blockquote', content: [paragraph('quoted in a cell')] }, { type: 'bullet_list', content: [{ type: 'list_item', content: [paragraph('item in a cell')] }] }]]),
+    ])
+    expect(() => PMNode.fromJSON(essaySchema, doc)).not.toThrow()
+  })
+
+  it("rejects a section (or a slide/fragment break) directly inside a cell — those have no sensible meaning scoped to one cell — enforced by the cell's own content expression (createChecked, which — unlike plain fromJSON — actually validates content against it)", () => {
+    const sectionNode = essaySchema.nodes.section.create({ id: 's1' }, [essaySchema.nodes.section_title.create(), essaySchema.nodes.paragraph.create()])
+    expect(() => essaySchema.nodes.table_cell.createChecked(null, [sectionNode])).toThrow()
+    expect(() => essaySchema.nodes.table_cell.createChecked(null, [essaySchema.nodes.slide_break.create()])).toThrow()
   })
 })

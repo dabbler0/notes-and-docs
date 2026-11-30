@@ -171,3 +171,36 @@ describe('serializeDeck — references slide', () => {
     expect(references.html).not.toContain('[https://example.com/paper](https://example.com/paper)')
   })
 })
+
+describe('serializeDeck — table', () => {
+  function table(rows: unknown[][]) {
+    return {
+      type: 'table',
+      content: rows.map((cells) => ({ type: 'table_row', content: cells.map((content) => ({ type: 'table_cell', content: [content] })) })),
+    }
+  }
+
+  it('renders a real <table> with one <tr> per row and one <td> per cell', () => {
+    const doc = PMNode.fromJSON(essaySchema, {
+      type: 'doc',
+      content: [section('root', '', [table([[paragraph('Name'), paragraph('Age')], [paragraph('Alice'), paragraph('30')]])])],
+    })
+    const slides = serializeDeck(doc, noSources, 'My Deck', 'Jane Author')
+    const body = slides[1].html
+    expect(body).toContain('<table>')
+    expect((body.match(/<tr>/g) ?? []).length).toBe(2)
+    expect(body).toContain('<td><p>Name</p></td>')
+    expect(body).toContain('<td><p>Age</p></td>')
+    expect(body).toContain('<td><p>Alice</p></td>')
+    expect(body).toContain('<td><p>30</p></td>')
+  })
+
+  it('renders a table_header cell as <th>, not <td>', () => {
+    const doc = PMNode.fromJSON(essaySchema, {
+      type: 'doc',
+      content: [section('root', '', [{ type: 'table', content: [{ type: 'table_row', content: [{ type: 'table_header', content: [paragraph('Name')] }] }] }])],
+    })
+    const slides = serializeDeck(doc, noSources, 'My Deck', 'Jane Author')
+    expect(slides[1].html).toContain('<th><p>Name</p></th>')
+  })
+})

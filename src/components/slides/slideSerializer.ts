@@ -102,6 +102,20 @@ function renderBodyBlock(node: PMNode, sources: Map<string, Source>): string {
     }
     case 'math_block':
       return `<div class="slide-math slide-math-block">${escapeHtml(node.attrs.latex ?? '')}</div>`
+    case 'table': {
+      let rows = ''
+      node.forEach((row) => {
+        let cells = ''
+        row.forEach((cell) => {
+          const tag = cell.type.name === 'table_header' ? 'th' : 'td'
+          let inner = ''
+          cell.forEach((child) => (inner += renderBodyBlock(child, sources)))
+          cells += `<${tag}>${inner}</${tag}>`
+        })
+        rows += `<tr>${cells}</tr>`
+      })
+      return `<table>${rows}</table>`
+    }
     case 'section': {
       let inner = ''
       node.forEach((child, _o, index) => {
