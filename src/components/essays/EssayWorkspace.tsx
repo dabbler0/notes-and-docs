@@ -3,7 +3,6 @@ import type { Node as PMNode } from 'prosemirror-model'
 import type { EditorView } from 'prosemirror-view'
 import { toggleMark } from 'prosemirror-commands'
 import { wrapInList } from 'prosemirror-schema-list'
-import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, deleteColumn, deleteRow, deleteTable, isInTable } from 'prosemirror-tables'
 import type { EditorState, Transaction } from 'prosemirror-state'
 import { cloneEssay, getEssay, saveEssay } from '../../models/essaysRepo'
 import { createSlideshowFromEssay } from '../../models/slideshowsRepo'
@@ -127,8 +126,6 @@ export function EssayWorkspace({
   const [mobilePanel, setMobilePanel] = useState<'comments' | 'graveyard' | null>(null)
   const viewRef = useRef<EditorView | null>(null)
   const docScrollRef = useRef<HTMLDivElement>(null)
-  /** Whether the current selection sits inside a `table` — drives whether the row/column editing toolbar (below) shows at all; recomputed on every transaction, not just a doc change, since moving the cursor into or out of a table is itself enough to need updating it (`PMEssayEditor.tsx`'s own `onSelectionChanged`). */
-  const [insideTable, setInsideTable] = useState(false)
 
   async function reload() {
     const e = await getEssay(essayId)
@@ -504,31 +501,6 @@ export function EssayWorkspace({
                 >
                   <Icon name="table" />
                 </button>
-                {insideTable && (
-                  <>
-                    <button className="btn btn-sm icon-btn-toolbar" title="Add row above" onMouseDown={(e) => e.preventDefault()} onClick={() => run(addRowBefore)}>
-                      <Icon name="row-insert" />
-                    </button>
-                    <button className="btn btn-sm icon-btn-toolbar" title="Add row below" onMouseDown={(e) => e.preventDefault()} onClick={() => run(addRowAfter)}>
-                      <Icon name="row-insert" />
-                    </button>
-                    <button className="btn btn-sm icon-btn-toolbar" title="Add column before" onMouseDown={(e) => e.preventDefault()} onClick={() => run(addColumnBefore)}>
-                      <Icon name="column-insert" />
-                    </button>
-                    <button className="btn btn-sm icon-btn-toolbar" title="Add column after" onMouseDown={(e) => e.preventDefault()} onClick={() => run(addColumnAfter)}>
-                      <Icon name="column-insert" />
-                    </button>
-                    <button className="btn btn-sm icon-btn-toolbar" title="Delete row" onMouseDown={(e) => e.preventDefault()} onClick={() => run(deleteRow)}>
-                      <Icon name="row-delete" />
-                    </button>
-                    <button className="btn btn-sm icon-btn-toolbar" title="Delete column" onMouseDown={(e) => e.preventDefault()} onClick={() => run(deleteColumn)}>
-                      <Icon name="column-delete" />
-                    </button>
-                    <button className="btn btn-sm icon-btn-toolbar" title="Delete table" onMouseDown={(e) => e.preventDefault()} onClick={() => run(deleteTable)}>
-                      <Icon name="trash" />
-                    </button>
-                  </>
-                )}
                 <span className="toolbar-divider" />
                 <button className="btn btn-sm icon-btn-toolbar" title="Cite a source (Mod-Shift-K)" onMouseDown={(e) => e.preventDefault()} onClick={() => setShowCitation(true)}>
                   <Icon name="cite" />
@@ -689,7 +661,6 @@ export function EssayWorkspace({
                 viewRef.current = null
               }}
               onDocChanged={setDoc}
-              onSelectionChanged={(view) => setInsideTable(isInTable(view.state))}
             />
           </div>
         </div>

@@ -3366,10 +3366,12 @@ select {
    max-width) for the editor's own text, and a nested-left-border convention
    close to .section-block's own for recursive <section> nesting. */
 .pm-editor-root {
+  position: relative;
   outline: none;
 }
 
 .pm-editor-root .ProseMirror {
+  position: relative;
   outline: none;
   font-size: 16px;
   line-height: 1.7;
@@ -3568,6 +3570,73 @@ select {
 
 .pm-editor-root .ProseMirror .selectedCell:after {
   background: color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+/* `pmTableControlsPlugin.ts`'s own floating add/delete-row/column buttons —
+   see that file's own doc comment for why these are plain absolutely-
+   positioned DOM elements (measured off the real rendered table) rather
+   than ProseMirror decorations. `.pm-table-controls-layer` itself is a
+   zero-size box pinned to the editor root's own top-left corner
+   (`.pm-editor-root .ProseMirror`'s own `position: relative`, above) —
+   `overflow: visible` is what lets every button inside it actually show
+   up outside that 0x0 box at all, and `pointer-events: none` keeps the
+   (normally much larger, since every button's own absolute coordinates
+   are relative to this same layer) empty space between buttons from
+   intercepting clicks meant for the document underneath; each button
+   opts back into pointer-events on its own. */
+.pm-table-controls-layer {
+  position: absolute;
+  inset: 0;
+  width: 0;
+  height: 0;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 5;
+}
+
+/* Every one of `pmTableControlsPlugin.ts`'s own buttons is this exact same
+   fixed size — a small circle centered on whatever single point its own
+   `left`/`top` names (`transform: translate(-50%, -50%)`), never a bar
+   spanning the whole row/column: confirmed live, a bar the full width or
+   height of the table read as a loud stripe laid over the document, not a
+   quiet little control — one small circle sitting right at the same edge
+   reads as the latter while still marking exactly the boundary the user
+   asked for ("add row above" sits centered over the table, right at that
+   row's own top edge; "delete row" sits in the left gutter, centered on
+   that row's own height; and so on, each one's own exact point computed
+   in `pmTableControlsPlugin.ts`). */
+.pm-table-control-btn {
+  position: absolute;
+  pointer-events: auto;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 13px;
+  line-height: 1;
+  padding: 0;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  opacity: 0.8;
+  transform: translate(-50%, -50%);
+  transition: opacity 0.12s;
+}
+
+.pm-table-control-btn:hover {
+  opacity: 1;
+}
+
+/* "Delete table" — the one control with no row/column edge of its own to
+   live on (`pmTableControlsPlugin.ts`'s own doc comment) — a muted gray
+   rather than the accent color every row/column control uses, so it
+   doesn't read as just another one of those at a glance. */
+.pm-table-btn-table-delete {
+  background: var(--ink-dim);
 }
 
 /* `slide_break`/`fragment_break` dividers (`pmNodeViews.ts`'s shared

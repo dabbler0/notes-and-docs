@@ -3,7 +3,6 @@ import type { Node as PMNode } from 'prosemirror-model'
 import type { EditorState, Transaction } from 'prosemirror-state'
 import { toggleMark } from 'prosemirror-commands'
 import { wrapInList } from 'prosemirror-schema-list'
-import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, deleteColumn, deleteRow, deleteTable, isInTable } from 'prosemirror-tables'
 import 'reveal.js/dist/reveal.css'
 import './slideTheme.css'
 import { cloneSlideshow, getSlideshow, saveSlideshow } from '../../models/slideshowsRepo'
@@ -65,8 +64,6 @@ export function SlideshowWorkspace({ slideshowId, onBack, embedded = false }: { 
   const [splitTarget, setSplitTarget] = useState<{ kind: 'essay' | 'slideshow'; id: string } | null>(null)
   const [showSplitPicker, setShowSplitPicker] = useState(false)
   const viewRef = useRef<EditorView | null>(null)
-  /** Same as `EssayWorkspace.tsx`'s own `insideTable` — whether the table row/column editing toolbar row shows at all. */
-  const [insideTable, setInsideTable] = useState(false)
 
   useEffect(() => {
     async function load() {
@@ -311,31 +308,6 @@ export function SlideshowWorkspace({ slideshowId, onBack, embedded = false }: { 
             <button className="btn btn-sm icon-btn-toolbar" title="Insert table" onMouseDown={(e) => e.preventDefault()} onClick={() => viewRef.current && insertTable(viewRef.current)}>
               <Icon name="table" />
             </button>
-            {insideTable && (
-              <>
-                <button className="btn btn-sm icon-btn-toolbar" title="Add row above" onMouseDown={(e) => e.preventDefault()} onClick={() => runCommand(addRowBefore)}>
-                  <Icon name="row-insert" />
-                </button>
-                <button className="btn btn-sm icon-btn-toolbar" title="Add row below" onMouseDown={(e) => e.preventDefault()} onClick={() => runCommand(addRowAfter)}>
-                  <Icon name="row-insert" />
-                </button>
-                <button className="btn btn-sm icon-btn-toolbar" title="Add column before" onMouseDown={(e) => e.preventDefault()} onClick={() => runCommand(addColumnBefore)}>
-                  <Icon name="column-insert" />
-                </button>
-                <button className="btn btn-sm icon-btn-toolbar" title="Add column after" onMouseDown={(e) => e.preventDefault()} onClick={() => runCommand(addColumnAfter)}>
-                  <Icon name="column-insert" />
-                </button>
-                <button className="btn btn-sm icon-btn-toolbar" title="Delete row" onMouseDown={(e) => e.preventDefault()} onClick={() => runCommand(deleteRow)}>
-                  <Icon name="row-delete" />
-                </button>
-                <button className="btn btn-sm icon-btn-toolbar" title="Delete column" onMouseDown={(e) => e.preventDefault()} onClick={() => runCommand(deleteColumn)}>
-                  <Icon name="column-delete" />
-                </button>
-                <button className="btn btn-sm icon-btn-toolbar" title="Delete table" onMouseDown={(e) => e.preventDefault()} onClick={() => runCommand(deleteTable)}>
-                  <Icon name="trash" />
-                </button>
-              </>
-            )}
             <span className="toolbar-divider" />
             <button className="btn btn-sm icon-btn-toolbar" title="Cite a source (Mod-Shift-K)" onMouseDown={(e) => e.preventDefault()} onClick={() => setShowCitation(true)}>
               <Icon name="cite" />
@@ -378,7 +350,6 @@ export function SlideshowWorkspace({ slideshowId, onBack, embedded = false }: { 
                 viewRef.current = null
               }}
               onDocChanged={setDoc}
-              onSelectionChanged={(view) => setInsideTable(isInTable(view.state))}
             />
           </div>
         </div>

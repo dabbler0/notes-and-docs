@@ -16,6 +16,7 @@ import { createCitationArrowPlugin } from './pmCitationArrowPlugin'
 import { createActiveSectionPlugin } from './pmActiveSectionPlugin'
 import { createSectionIdDedupePlugin } from './pmSectionIdPlugin'
 import { createMathInputRules, createListInputRules } from './pmInputRules'
+import { createTableControlsPlugin } from './pmTableControlsPlugin'
 import type { Essay, Source } from '../../models/types'
 
 /**
@@ -128,7 +129,6 @@ export function PMEssayEditor({
   onViewReady,
   onViewDestroyed,
   onDocChanged,
-  onSelectionChanged,
   onSave,
 }: {
   record: PMDocHost
@@ -140,8 +140,6 @@ export function PMEssayEditor({
   onViewReady?: (view: EditorView) => void
   onViewDestroyed?: () => void
   onDocChanged?: (doc: PMNode) => void
-  /** Fires on *every* dispatched transaction, doc-changing or not (unlike `onDocChanged`) — specifically so a caller can react to the selection having moved in or out of a table (`prosemirror-tables`' own `isInTable`) to show/hide its own table-editing toolbar row, which a plain cursor move (no doc change at all) needs to update just as much as a real edit does. */
-  onSelectionChanged?: (view: EditorView) => void
   /** How to persist `record` once its `doc`/`updatedAt` have already been updated in place — defaults to `saveEssay`, so every existing essay caller (which never passes this) keeps its exact old behavior. `SlideshowWorkspace.tsx` passes `saveSlideshow` instead. */
   onSave?: (record: PMDocHost) => void
 }) {
@@ -157,8 +155,6 @@ export function PMEssayEditor({
 
   const onSaveRef = useRef(onSave)
   onSaveRef.current = onSave
-  const onSelectionChangedRef = useRef(onSelectionChanged)
-  onSelectionChangedRef.current = onSelectionChanged
 
   useEffect(() => {
     if (!containerRef.current) return
@@ -267,6 +263,7 @@ export function PMEssayEditor({
         columnResizing(),
         tableEditing(),
         createTableFixPlugin(),
+        createTableControlsPlugin(),
       ],
     })
 
@@ -343,13 +340,11 @@ export function PMEssayEditor({
           // mode explicitly keeps enabled.
           scheduleSave(newState.doc)
         }
-        onSelectionChangedRef.current?.(view)
       },
     })
 
     onViewReady?.(view)
     onDocChanged?.(doc)
-    onSelectionChangedRef.current?.(view)
     return () => {
       window.clearTimeout(saveTimer)
       view.destroy()
