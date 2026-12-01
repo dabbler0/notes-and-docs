@@ -82,11 +82,13 @@ export async function resetEssayHistory(ctx: DocStore, essayId: string): Promise
   for (const commit of commits) await ctx.delete(ESSAY_HISTORY, commit.id)
 
   const snapshotText = essay.doc ? pmSnapshotText({ title: essay.title, doc: essay.doc }) : JSON.stringify({ title: essay.title, rootNodeId: essay.rootNodeId, nodes: [] }, null, 2)
+  const resetNow = Date.now()
   const fresh: EssayCommitEntry = {
     id: id(),
     essayId,
     seq: 0,
-    createdAt: Date.now(),
+    createdAt: resetNow,
+    updatedAt: resetNow,
     kind: 'migrated',
     label: 'Reset after a corrupted commit history',
     patch: diffSnapshots('', snapshotText),

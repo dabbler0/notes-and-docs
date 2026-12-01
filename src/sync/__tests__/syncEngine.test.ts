@@ -993,3 +993,76 @@ describe('essay three-way merge (not plain last-write-wins)', () => {
     expect(paragraphText(rootSectionContent(final.doc)[1])).toBe('A edit') // the newer whole essay wins wholesale
   })
 })
+
+describe('auto-commit before sync', () => {
+  /** Every `essayHistory` doc actually reached in the fake cloud for this account — presence alone (not content, which is encrypted) is enough to prove a commit made the *same* sync pass it was created in, not just that it exists somewhere locally. */
+  function remoteEssayHistoryIds(uid: string): string[] {
+    const prefix = `accounts/${uid}/essayHistory/`
+    return Array.from(__getFakeCloud().keys())
+      .filter((k) => k.startsWith(prefix))
+      .map((k) => k.slice(prefix.length))
+  }
+
+  it('commits a changed essay to essayHistory, and that very commit reaches the remote account in the same pass', async () => {
+    const { a } = await pairedDevices()
+    const essay = await a.createEssay('My Essay')
+    essay.title = 'Edited Title'
+    await a.saveEssay(essay)
+
+    expect(remoteEssayHistoryIds(a.uid!)).toHaveLength(0) // nothing committed/pushed yet
+    await a.sync()
+    expect(remoteEssayHistoryIds(a.uid!)).not.toHaveLength(0)
+  })
+
+  it('commits a changed slideshow to essayHistory too, despite slideshows having no history panel of their own yet', async () => {
+    const { a } = await pairedDevices()
+    const deck = await a.createSlideshow('My Deck')
+    deck.title = 'Renamed Deck'
+    await a.saveSlideshow(deck)
+
+    expect(remoteEssayHistoryIds(a.uid!)).toHaveLength(0)
+    await a.sync()
+    expect(remoteEssayHistoryIds(a.uid!)).not.toHaveLength(0)
+  })
+
+  it('is a no-op (no new commit) when a sync pass finds nothing locally dirty', async () => {
+    const { a } = await pairedDevices()
+    const essay = await a.createEssay('My Essay')
+    essay.title = 'Edited Title'
+    await a.saveEssay(essay)
+    await a.sync()
+    const afterFirstSync = remoteEssayHistoryIds(a.uid!).length
+    expect(afterFirstSync).toBeGreaterThan(0)
+
+    await a.sync() // nothing changed since the last push — should commit nothing new
+    expect(remoteEssayHistoryIds(a.uid!)).toHaveLength(afterFirstSync)
+  })
+
+  it("protects a sloppy/overwriting sync outcome: even after the live doc is overwritten, the pre-sync commit's own content is still recoverable", async () => {
+    const { a, b } = await pairedDevices()
+    const essay = await a.createEssay('My Essay')
+    rootSectionContent(essay.doc)[1] = paragraph("A's original work")
+    await a.saveEssay(essay)
+    await a.sync()
+    await b.sync()
+
+    // B overwrites with a newer edit, wiping out what A had — the same
+    // plain last-write-wins race any non-essay synced collection (and,
+    // before three-way merge existed, essays too) is subject to; the
+    // point here isn't to re-litigate that outcome, only to confirm A's
+    // own pre-sync commit survived it and can still be read back.
+    const essayOnB = (await b.getEssay(essay.id))!
+    rootSectionContent(essayOnB.doc)[1] = paragraph("B's overwrite")
+    await b.putEssayRaw({ ...essayOnB, updatedAt: Date.now() + 1_000_000 })
+    await b.sync()
+    await a.sync()
+
+    const finalOnA = (await a.getEssay(essay.id))!
+    expect(paragraphText(rootSectionContent(finalOnA.doc)[1])).toBe("B's overwrite") // confirms the overwrite really happened
+
+    const history = await a.listEssayHistory(essay.id)
+    expect(history.some((c) => c.kind === 'auto')).toBe(true)
+    const firstCommitText = await a.getCommitPmSnapshotText(essay.id, history[0].id)
+    expect(firstCommitText).toContain("A's original work")
+  })
+})

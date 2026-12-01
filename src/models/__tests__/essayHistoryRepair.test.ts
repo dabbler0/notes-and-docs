@@ -10,7 +10,7 @@ function essay(overrides: Partial<Essay> & { id: string }): Essay {
 }
 
 function commit(overrides: Partial<EssayCommitEntry> & { id: string; essayId: string; seq: number; patch: string }): EssayCommitEntry {
-  return { createdAt: 0, kind: 'commit', ...overrides }
+  return { createdAt: 0, updatedAt: 0, kind: 'commit', ...overrides }
 }
 
 describe('essayHistoryChainIsBroken', () => {

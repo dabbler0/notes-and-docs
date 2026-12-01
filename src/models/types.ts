@@ -659,10 +659,45 @@ export interface TodoItem {
  * `sources` — a commit history can grow large over an essay's lifetime, and
  * nothing about ordinary editing or listing essays should ever need to load
  * it; only actually opening the history panel does.
+ *
+ * Despite the name, `essayId` also holds a *slideshow's* own id for a
+ * commit made against one (`essayHistoryRepo.ts`'s own `commitSlideshow`)
+ * — both share this one collection and shape, since a slideshow's `doc` is
+ * already `essaySchema`-shaped (`pmSchema.ts`'s own doc comment) and so
+ * needs nothing slideshow-specific here; renaming the field for one more
+ * caller wasn't worth the churn across every other site that already
+ * reads/writes it as `essayId`.
  */
 export interface EssayCommitEntry {
   id: string
   essayId: string
+  /**
+   * Exactly `createdAt`, always — a commit is immutable from the moment
+   * it's appended, so there's never a *later* update to actually track.
+   * Exists purely so this collection's own records are visible to
+   * `listSince`/a remote `where('updatedAt', '>', …)` query the same way
+   * every other synced collection's records already are (`sync/
+   * syncEngine.ts`) — a record with no `updatedAt` field at all is
+   * invisible to both (an IndexedDB index, and a Firestore inequality
+   * query, both simply skip a document missing the field being compared,
+   * rather than treating it as `0`/`undefined`). Confirmed live: every
+   * commit ever created before this field existed was silently never
+   * picked up by the ordinary sync push loop at all — a real essay/
+   * slideshow's entire commit history has never actually reached the
+   * remote account, or therefore any other device, regardless of how
+   * many times "Sync now" or "Force a full resync" ran. Fixed only
+   * going forward (every commit from here on sets this, so it syncs
+   * normally) — deliberately *not* paired with a migration backfilling
+   * it onto already-existing local-only commits, since two devices each
+   * independently holding years of never-synced, already-diverged
+   * history for the very same essay could, backfilled and pushed at the
+   * same time, hand the exact same `seq` to two genuinely different
+   * commits once both land in the same remote collection — precisely
+   * the corrupted-chain shape `models/essayHistoryRepair.ts` exists to
+   * detect and fix, not a risk worth taking on to recover history that
+   * was always going to stay this device's own either way.
+   */
+  updatedAt: number
   /** This commit's position in its essay's own history — 0 for the first.
    * Explicit rather than inferred from `createdAt`, so merging two essays'
    * histories together (`mergeEssays` in `essaysRepo.ts`) can splice one
@@ -680,8 +715,17 @@ export interface EssayCommitEntry {
    * (see that function's own doc comment in `essaysRepo.ts`); every commit
    * transplanted after it keeps its own original `kind`. `'migrated'` —
    * synthesized by `essaysMigrations.ts` from the old per-node `versions`
-   * system; see that module's own doc comment for how. */
-  kind: 'commit' | 'revert' | 'merge' | 'migrated'
+   * system; see that module's own doc comment for how. `'auto'` —
+   * `sync/syncEngine.ts`'s own pre-sync safety net: right before any
+   * push/merge touches a locally-changed essay or slideshow, it's
+   * committed first, so even a sloppy three-way merge (essays) or a
+   * last-write-wins overwrite (slideshows, which have no merge logic at
+   * all) always has a real point to recover from afterward — never
+   * silently unrecoverable, whatever the sync pass itself then does to
+   * the live document. `EssayHistoryPanel.tsx` already renders any
+   * `kind !== 'commit'` as a small labeled chip, so this needed no UI
+   * changes of its own to show up distinctly from a deliberate commit. */
+  kind: 'commit' | 'revert' | 'merge' | 'migrated' | 'auto'
   /** A unified diff (`Diff.createPatch`) from the previous commit's own
    * reconstructed snapshot text (or `''`, for `seq: 0`) to this commit's —
    * see this type's own doc comment. */

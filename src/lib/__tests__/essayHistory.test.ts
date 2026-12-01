@@ -40,7 +40,7 @@ describe('reconstructSnapshotText / reconstructSnapshot', () => {
     const commits: EssayCommitEntry[] = []
     let prev = ''
     texts.forEach((text, seq) => {
-      commits.push({ id: `c${seq}`, essayId: 'e1', seq, createdAt: seq, kind: 'commit', patch: diffSnapshots(prev, text) })
+      commits.push({ id: `c${seq}`, essayId: 'e1', seq, createdAt: seq, updatedAt: seq, kind: 'commit', patch: diffSnapshots(prev, text) })
       prev = text
     })
     return commits

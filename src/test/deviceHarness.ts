@@ -20,7 +20,7 @@
 import { vi } from 'vitest'
 import { createFakeStorage } from './fakeStorage'
 import type { Backend } from '../storage/types'
-import type { Essay, EssayNode, Source, BibtexEntry, QuoteBankEntry, GraveyardFragment } from '../models/types'
+import type { Essay, EssayNode, Source, BibtexEntry, QuoteBankEntry, GraveyardFragment, Slideshow, EssayCommitEntry } from '../models/types'
 import type { KeyBundle } from '../lib/crypto'
 import type { LocalKey } from '../sync/account'
 import type { AccountMeta } from '../sync/accountMeta'
@@ -79,6 +79,14 @@ export interface Device {
 
   createGraveyardFragment(essayId: string, nodeId: string, nodeTitle: string, html: string): Promise<GraveyardFragment>
   listGraveyard(essayId: string): Promise<GraveyardFragment[]>
+
+  createSlideshow(title: string): Promise<Slideshow>
+  getSlideshow(id: string): Promise<Slideshow | undefined>
+  saveSlideshow(deck: Slideshow): Promise<void>
+
+  listEssayHistory(essayId: string): Promise<EssayCommitEntry[]>
+  /** A reconstructed historical commit's own `title`, run through `JSON.stringify` — plain substring-matchable text, so a test can check "does this commit's content contain X" without the caller needing to know `EssaySnapshot`'s own shape. */
+  getCommitPmSnapshotText(essayId: string, commitId: string): Promise<string | undefined>
 
   hasLocalKey(): boolean
   createLocalKey(): Promise<LocalKey>
@@ -143,6 +151,8 @@ export async function newDevice(config = DEFAULT_CONFIG): Promise<Device> {
   const sourcesRepoMod = await import('../models/sourcesRepo')
   const quoteBankRepoMod = await import('../models/quoteBankRepo')
   const graveyardRepoMod = await import('../models/graveyardRepo')
+  const slideshowsRepoMod = await import('../models/slideshowsRepo')
+  const essayHistoryRepoMod = await import('../models/essayHistoryRepo')
 
   const device: Device = {
     uid: null,
@@ -182,6 +192,13 @@ export async function newDevice(config = DEFAULT_CONFIG): Promise<Device> {
 
     createGraveyardFragment: (essayId, nodeId, nodeTitle, html) => withStorageAsync(() => graveyardRepoMod.addToGraveyard(essayId, nodeId, nodeTitle, html)),
     listGraveyard: (essayId) => withStorageAsync(() => graveyardRepoMod.listGraveyard(essayId)),
+
+    createSlideshow: (title) => withStorageAsync(() => slideshowsRepoMod.createSlideshow(title)),
+    getSlideshow: (id) => withStorageAsync(() => slideshowsRepoMod.getSlideshow(id)),
+    saveSlideshow: (deck) => withStorageAsync(() => slideshowsRepoMod.saveSlideshow(deck)),
+
+    listEssayHistory: (essayId) => withStorageAsync(() => essayHistoryRepoMod.listEssayHistory(essayId)),
+    getCommitPmSnapshotText: (essayId, commitId) => withStorageAsync(async () => JSON.stringify(await essayHistoryRepoMod.getCommitPmSnapshot(essayId, commitId))),
 
     hasLocalKey: () => withStorage(() => accountMod.hasLocalKey(device.uid!)),
     createLocalKey: () => withStorageAsync(() => accountMod.createLocalKey(device.uid!)),

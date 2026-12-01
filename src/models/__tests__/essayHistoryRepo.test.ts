@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
+import { backend } from '../../storage'
 import { createChildNode, createEssay, getEssay, getNode, loadNodeMap, saveEssay, saveNode } from '../essaysRepo'
-import { buildSnapshot, commitEssay, commitPmEssay, getCommitPmSnapshot, getCommitSnapshot, listEssayHistory, mergeEssays, revertEssayTo, revertPmEssayTo } from '../essayHistoryRepo'
+import { buildSnapshot, commitEssay, commitPmEssay, commitSlideshow, getCommitPmSnapshot, getCommitSnapshot, listEssayHistory, mergeEssays, revertEssayTo, revertPmEssayTo } from '../essayHistoryRepo'
+import { createSlideshow, saveSlideshow } from '../slideshowsRepo'
 import { groupEssays, getProject } from '../projectsRepo'
 import { reconstructSnapshotText } from '../../lib/essayHistory'
 import { markerHtml } from '../../lib/childMarkers'
@@ -196,6 +198,49 @@ describe('commitPmEssay / revertPmEssayTo', () => {
     const snapshotA = await getCommitPmSnapshot(essay.id, commitA!.id)
     expect(snapshotA?.title).toBe('Version A')
     expect((await getEssay(essay.id))!.title).toBe('Version B') // unaffected by viewing a past commit
+  })
+
+  // Regression coverage for a real, confirmed-live bug: every commit ever
+  // created lacked `updatedAt` entirely, which made it invisible to
+  // `listSince` (an IndexedDB index, or a Firestore inequality query, both
+  // simply skip a document missing the field being compared rather than
+  // treating it as 0) — so a whole essay's commit history silently never
+  // reached the remote account, on any device, ever. `EssayCommitEntry.updatedAt`
+  // (models/types.ts) exists specifically to fix this; this just confirms
+  // a fresh commit is now actually visible to the exact same query
+  // `sync/syncEngine.ts`'s own push loop uses to find locally-dirty docs.
+  it('a fresh commit is visible to listSince right away, unlike before updatedAt existed', async () => {
+    const essay = await createEssay('My Essay')
+    essay.title = 'Version A'
+    await saveEssay(essay)
+    await commitPmEssay(essay, 'A')
+
+    const dirty = await backend.docs.listSince('essayHistory', 0)
+    expect(dirty.length).toBeGreaterThan(0)
+  })
+})
+
+describe('commitSlideshow', () => {
+  it('commits a slideshow\'s doc the same way commitPmEssay does for an essay, and is a no-op when nothing changed', async () => {
+    const deck = await createSlideshow('My Deck')
+    const commitA = await commitSlideshow(deck, 'A')
+    expect(commitA?.kind).toBe('commit')
+    expect(await commitSlideshow(deck, 'A again')).toBeUndefined() // nothing changed since commitA
+
+    deck.title = 'Renamed Deck'
+    await saveSlideshow(deck)
+    const commitB = await commitSlideshow(deck, 'B')
+    expect(commitB?.seq).toBe((commitA!.seq ?? 0) + 1)
+
+    const history = await listEssayHistory(deck.id)
+    expect(history.length).toBe(2)
+  })
+
+  it('is visible to listSince right away, same as an essay commit', async () => {
+    const deck = await createSlideshow('My Deck')
+    await commitSlideshow(deck)
+    const dirty = await backend.docs.listSince('essayHistory', 0)
+    expect(dirty.length).toBeGreaterThan(0)
   })
 })
 

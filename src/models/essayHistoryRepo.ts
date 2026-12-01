@@ -18,7 +18,7 @@ import { getEssay, loadNodeMap, saveNode, saveEssay, nodeComments, nodeFootnotes
 // this one-directional edge doesn't create a cycle (essaysRepo.ts <-
 // essayHistoryRepo.ts -> projectsRepo.ts -> essaysRepo.ts, not a loop).
 import { removeEssayFromProject } from './projectsRepo'
-import type { Essay, EssayCommitEntry, EssayNode, EssaySnapshot, LegacyEssaySnapshot } from './types'
+import type { Essay, EssayCommitEntry, EssayNode, EssaySnapshot, LegacyEssaySnapshot, Slideshow } from './types'
 
 const ESSAY_HISTORY = 'essayHistory'
 
@@ -79,7 +79,8 @@ export async function getCommitPmSnapshot(essayId: string, commitId: string): Pr
 
 async function appendCommit(essayId: string, commits: EssayCommitEntry[], kind: EssayCommitEntry['kind'], patch: string, label?: string): Promise<EssayCommitEntry> {
   const nextSeq = commits.length > 0 ? commits[commits.length - 1].seq + 1 : 0
-  const commit: EssayCommitEntry = { id: id(), essayId, seq: nextSeq, createdAt: Date.now(), kind, patch, label }
+  const now = Date.now()
+  const commit: EssayCommitEntry = { id: id(), essayId, seq: nextSeq, createdAt: now, updatedAt: now, kind, patch, label }
   await backend.docs.put(ESSAY_HISTORY, commit)
   return commit
 }
@@ -93,13 +94,33 @@ export async function commitEssay(essay: Essay, nodeMap: Map<string, EssayNode>,
   return appendCommit(essay.id, commits, 'commit', diffSnapshots(prevText, newText), label)
 }
 
-/** The doc-based counterpart to `commitEssay` above, for a migrated essay — same "diff against the last commit, no-op if nothing changed" shape, built from `essay.doc` directly instead of a `nodeMap` walk. */
-export async function commitPmEssay(essay: Essay, label?: string): Promise<EssayCommitEntry | undefined> {
+/** The doc-based counterpart to `commitEssay` above, for a migrated essay — same "diff against the last commit, no-op if nothing changed" shape, built from `essay.doc` directly instead of a `nodeMap` walk. `kind` defaults to `'commit'` (an ordinary, explicit commit); `sync/syncEngine.ts`'s own pre-sync safety net passes `'auto'` instead, so its own commits are visibly distinct in the history panel from one the user asked for directly. */
+export async function commitPmEssay(essay: Essay, label?: string, kind: EssayCommitEntry['kind'] = 'commit'): Promise<EssayCommitEntry | undefined> {
   const commits = await listEssayHistory(essay.id)
   const prevText = reconstructSnapshotText(commits, Infinity)
   const newText = pmSnapshotText(buildPmSnapshot(essay))
   if (newText === prevText) return undefined
-  return appendCommit(essay.id, commits, 'commit', diffSnapshots(prevText, newText), label)
+  return appendCommit(essay.id, commits, kind, diffSnapshots(prevText, newText), label)
+}
+
+/**
+ * The slideshow counterpart to `commitPmEssay` above — same "diff against
+ * the last commit, no-op if nothing changed" shape, keyed in the exact
+ * same shared `essayHistory` collection (see `EssayCommitEntry`'s own doc
+ * comment on why `essayId` holds a slideshow's id here just as happily as
+ * an essay's). A slideshow has no History panel of its own yet to surface
+ * this through — today the only caller is `sync/syncEngine.ts`'s own
+ * pre-sync auto-commit — but the commit itself is real, ordinary
+ * `essayHistory` data regardless, reconstructible the same way an essay's
+ * own is (`listEssayHistory`/`getCommitPmSnapshot`) whenever a UI for it
+ * exists.
+ */
+export async function commitSlideshow(slideshow: Slideshow, label?: string, kind: EssayCommitEntry['kind'] = 'commit'): Promise<EssayCommitEntry | undefined> {
+  const commits = await listEssayHistory(slideshow.id)
+  const prevText = reconstructSnapshotText(commits, Infinity)
+  const newText = pmSnapshotText({ title: slideshow.title, doc: slideshow.doc })
+  if (newText === prevText) return undefined
+  return appendCommit(slideshow.id, commits, kind, diffSnapshots(prevText, newText), label)
 }
 
 /**
@@ -268,11 +289,13 @@ export async function mergeEssays(baseEssayId: string, appendedEssayId: string):
   const appendedFirstText = reconstructSnapshotText(appendedCommits, appendedCommits[0].seq)
 
   let nextSeq = baseCommits[baseCommits.length - 1].seq + 1
+  const bridgeNow = Date.now()
   const bridge: EssayCommitEntry = {
     id: id(),
     essayId: base.id,
     seq: nextSeq++,
-    createdAt: Date.now(),
+    createdAt: bridgeNow,
+    updatedAt: bridgeNow,
     kind: 'merge',
     label: `Merged from "${appended.title}"`,
     patch: diffSnapshots(baseCurrentText, appendedFirstText),
@@ -326,11 +349,13 @@ async function mergePmEssays(base: Essay, appended: Essay): Promise<void> {
   const appendedFirstText = reconstructSnapshotText(appendedCommits, appendedCommits[0].seq)
 
   let nextSeq = baseCommits[baseCommits.length - 1].seq + 1
+  const bridgeNow = Date.now()
   const bridge: EssayCommitEntry = {
     id: id(),
     essayId: base.id,
     seq: nextSeq++,
-    createdAt: Date.now(),
+    createdAt: bridgeNow,
+    updatedAt: bridgeNow,
     kind: 'merge',
     label: `Merged from "${appended.title}"`,
     patch: diffSnapshots(baseCurrentText, appendedFirstText),

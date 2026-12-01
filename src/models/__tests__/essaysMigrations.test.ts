@@ -282,7 +282,7 @@ describe('migratePMDocuments', () => {
     const root = node({ id: 'root', essayId: 'e1', draftContent: '<p>v1</p>', versions: [] })
     await docs.put('essays', essay({ id: 'e1', title: 'My Essay', rootNodeId: 'root' }))
     await docs.put('nodes', root)
-    const c0: EssayCommitEntry = { id: 'c0', essayId: 'e1', seq: 0, createdAt: 1, kind: 'commit', patch: '' }
+    const c0: EssayCommitEntry = { id: 'c0', essayId: 'e1', seq: 0, createdAt: 1, updatedAt: 1, kind: 'commit', patch: '' }
     // Build a real patch the same way commitEssay would — snapshot text diffed from ''.
     const snapshot = { title: 'My Essay', rootNodeId: 'root', nodes: [{ id: 'root', title: 'Untitled', draftContent: '<p>v1</p>', footnotes: [], comments: [] }] }
     const Diff = await import('diff')

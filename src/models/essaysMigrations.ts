@@ -120,13 +120,14 @@ async function migrateOneEssay(ctx: DocStore, essay: Essay, nodes: EssayNode[]):
     running.set(ev.nodeId, ev.content)
     const text = snapshotText(walkSnapshot(essay, nodeMap, (node) => running.get(node.id) ?? ''))
     if (text === prevText) continue // this event touched a node unreachable from the root (or otherwise invisible to the snapshot) — nothing to commit
-    commits.push({ id: id(), essayId: essay.id, seq: seq++, createdAt: ev.createdAt, kind: 'migrated', patch: diffSnapshots(prevText, text) })
+    commits.push({ id: id(), essayId: essay.id, seq: seq++, createdAt: ev.createdAt, updatedAt: ev.createdAt, kind: 'migrated', patch: diffSnapshots(prevText, text) })
     prevText = text
   }
 
   const finalText = snapshotText(walkSnapshot(essay, nodeMap, (node) => node.draftContent))
   if (finalText !== prevText) {
-    commits.push({ id: id(), essayId: essay.id, seq: seq++, createdAt: Date.now(), kind: 'migrated', patch: diffSnapshots(prevText, finalText) })
+    const now = Date.now()
+    commits.push({ id: id(), essayId: essay.id, seq: seq++, createdAt: now, updatedAt: now, kind: 'migrated', patch: diffSnapshots(prevText, finalText) })
   }
 
   for (const commit of commits) await ctx.put(ESSAY_HISTORY, commit)

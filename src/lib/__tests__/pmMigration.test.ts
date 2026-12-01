@@ -554,7 +554,7 @@ describe('migrateEssayHistory', () => {
   function legacyCommit(seq: number, title: string, rootNodeId: string, nodes: EssayNode[], prevText: string, kind: EssayCommitEntry['kind'] = 'commit'): { commit: EssayCommitEntry; text: string } {
     const snapshot = { title, rootNodeId, nodes: nodes.map((n) => ({ id: n.id, title: n.title, draftContent: n.draftContent, footnotes: n.footnotes ?? [], comments: n.comments ?? [] })) }
     const text = JSON.stringify(snapshot, null, 2)
-    const commit: EssayCommitEntry = { id: id(), essayId: 'e1', seq, createdAt: seq, kind, patch: diffSnapshots(prevText, text) }
+    const commit: EssayCommitEntry = { id: id(), essayId: 'e1', seq, createdAt: seq, updatedAt: seq, kind, patch: diffSnapshots(prevText, text) }
     return { commit, text }
   }
 
@@ -759,7 +759,7 @@ describe('foldCommentsIntoDoc', () => {
 
 describe('refoldEssayHistoryComments', () => {
   function makeCommit(seq: number, text: string, prevText: string, extra: Partial<EssayCommitEntry> = {}): EssayCommitEntry {
-    return { id: id(), essayId: 'e1', seq, createdAt: seq, kind: 'migrated', patch: diffSnapshots(prevText, text), ...extra }
+    return { id: id(), essayId: 'e1', seq, createdAt: seq, updatedAt: seq, kind: 'migrated', patch: diffSnapshots(prevText, text), ...extra }
   }
 
   it('folds each historical snapshot\'s own pre-fold comments array into its own doc, producing a chain with no comments field left anywhere', () => {

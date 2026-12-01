@@ -92,8 +92,9 @@ import { b64ToBuf, bufToB64, decryptBytes, decryptJson, encryptBytes, encryptJso
 import { backend } from '../storage'
 import { clearPendingBlobDeletions, loadPendingBlobDeletions } from '../storage/pendingBlobDeletions'
 import { notifySyncApplied } from './syncEvents'
-import type { Essay, Source } from '../models/types'
+import type { Essay, Slideshow, Source } from '../models/types'
 import { findCorruptedEssayHistories, resetEssayHistory } from '../models/essayHistoryRepair'
+import { commitPmEssay, commitSlideshow } from '../models/essayHistoryRepo'
 import { mergeEssayContent, deepEqual, type EssayMergeSnapshot } from '../lib/essayMerge'
 import { addToGraveyard } from '../models/graveyardRepo'
 import { essaySchema, essayDocFromJSON } from '../lib/pmSchema'
@@ -1044,6 +1045,63 @@ async function runSyncPassNow(onProgress?: (message: string) => void): Promise<S
   // collected errors are reported together at the end, once nothing that
   // *could* succeed has been skipped on their account.
   const pushErrors: Error[] = []
+
+  // A safety net for every essay/slideshow this device is about to push —
+  // committed to its own `essayHistory` *before* anything else this pass
+  // touches it, so there's always a real point to recover from afterward
+  // regardless of how the rest of the pass goes: a three-way essay merge
+  // that still gets a region wrong (`reconcileEssaysThreeWay`, right below
+  // this, already does its best — Graveyard-preserving every conflict it
+  // can't cleanly resolve — but "best" isn't "guaranteed correct"), or a
+  // slideshow's own plain last-write-wins overwrite (the generic
+  // per-collection loop further down has no merge logic for it at all —
+  // whichever side has the newer `updatedAt` simply replaces the other
+  // outright). `commitPmEssay`/`commitSlideshow` (`models/
+  // essayHistoryRepo.ts`) both already no-op if nothing's actually changed
+  // since the last commit, so this costs nothing beyond the one
+  // `listSince` scan on an ordinary pass where nothing's dirty.
+  //
+  // Deliberately the *very first* thing this pass does with real content —
+  // before the essay merge, before any push — so the commit it makes is
+  // always of this device's own pre-merge, pre-push state, never
+  // something that already reflects whatever the rest of the pass went on
+  // to do to it. Each new commit is itself just another `essayHistory` doc
+  // with a fresh `updatedAt` (see that field's own doc comment in
+  // `models/types.ts` for why this specifically is what makes a commit
+  // reach the remote account at all) — so it needs no special-cased push
+  // of its own: the generic per-collection loop below, which already
+  // walks `essayHistory` like any other synced collection, picks it up
+  // and pushes it along with everything else, same pass.
+  //
+  // Scoped to exactly the essays/slideshows already `listSince`
+  // identifies as dirty since the last push — the same set the push loop
+  // below is about to visit anyway — rather than every essay/slideshow in
+  // the account, so an ordinary sync pass pays this cost only for what
+  // actually changed. One doc's own commit failing (a pathological
+  // doc that can't be diffed/serialized, say) is logged and skipped
+  // rather than aborting the pass — same "collect, don't throw" shape
+  // every other per-doc loop in this function already follows.
+  onProgress?.('Committing changed essays and slideshows before syncing…')
+  const dirtyEssays = await backend.docs.listSince<Essay>('essays', cursors.pushedAt)
+  for (const essay of dirtyEssays) {
+    if (essay.deleted || !essay.doc) continue // a deleted essay has nothing left worth freezing; a not-yet-migrated one has no PM doc for commitPmEssay to diff
+    try {
+      await commitPmEssay(essay, 'Auto-commit before sync', 'auto')
+    } catch (err) {
+      console.error(`Auto-commit before sync failed for essay ${essay.id}`, err)
+      pushErrors.push(new Error(`Failed to auto-commit essay "${essay.title}" before syncing: ${err instanceof Error ? err.message : String(err)}`, { cause: err }))
+    }
+  }
+  const dirtySlideshows = await backend.docs.listSince<Slideshow>('slideshows', cursors.pushedAt)
+  for (const slideshow of dirtySlideshows) {
+    if (slideshow.deleted) continue
+    try {
+      await commitSlideshow(slideshow, 'Auto-commit before sync', 'auto')
+    } catch (err) {
+      console.error(`Auto-commit before sync failed for slideshow ${slideshow.id}`, err)
+      pushErrors.push(new Error(`Failed to auto-commit slideshow "${slideshow.title}" before syncing: ${err instanceof Error ? err.message : String(err)}`, { cause: err }))
+    }
+  }
 
   // Reconciles any essay both this device and the remote account already
   // have a divergent copy of via a real three-way merge, *before* the
