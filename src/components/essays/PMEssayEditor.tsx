@@ -11,7 +11,7 @@ import { Plugin } from 'prosemirror-state'
 import { essaySchema, essayDocFromJSON } from '../../lib/pmSchema'
 import { saveEssay } from '../../models/essaysRepo'
 import { createCitationView, SectionView, FootnoteView, CommentThreadView, createMathView, SlideBreakView, FragmentBreakView } from './pmNodeViews'
-import { splitIntoSection, splitListItemParagraph, splitSectionIntoSiblings, preventJoinIntoSectionTitle, dedupeSectionIds, pasteFlatSectionsFromHtml } from './pmCommands'
+import { splitIntoSection, splitListItemParagraph, splitSectionIntoSiblings, preventJoinIntoSectionTitle, preventFootnoteCollapse, dedupeSectionIds, pasteFlatSectionsFromHtml } from './pmCommands'
 import { createCitationArrowPlugin } from './pmCitationArrowPlugin'
 import { createActiveSectionPlugin } from './pmActiveSectionPlugin'
 import { createSectionIdDedupePlugin } from './pmSectionIdPlugin'
@@ -190,8 +190,12 @@ export function PMEssayEditor({
           'Mod-y': redo,
           'Mod-Shift-z': redo,
           // Ahead of `keymap(baseKeymap)`'s own default Backspace chain,
-          // below — see `preventJoinIntoSectionTitle`'s own doc comment.
-          Backspace: preventJoinIntoSectionTitle,
+          // below — see `preventJoinIntoSectionTitle`'s/`preventFootnoteCollapse`'s
+          // own doc comments. Order between the two doesn't matter — each
+          // only ever recognizes its own specific boundary and declines
+          // (falls through) everywhere else, so there's no case where both
+          // would ever want to handle the same keypress.
+          Backspace: chainCommands(preventJoinIntoSectionTitle, preventFootnoteCollapse),
           'Mod-b': toggleMark(essaySchema.marks.strong),
           'Mod-i': toggleMark(essaySchema.marks.em),
           'Mod-u': toggleMark(essaySchema.marks.underline),

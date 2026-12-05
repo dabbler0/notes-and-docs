@@ -499,11 +499,13 @@ export const FragmentBreakView = createDividerView('fragment-break', 'fragment-b
 
 /**
  * `footnote` NodeView — ported from the standalone prototype's own
- * `FootnoteView` (`pm-editor/src/nodeViews.ts`) essentially unchanged; see
- * that file's own doc comment for the three specific, hard-won reasons
- * `update()`/`ignoreMutation()` both unconditionally return `true` and why
+ * `FootnoteView` (`pm-editor/src/nodeViews.ts`); see that file's own doc
+ * comment for why `update()` unconditionally returns `true` and why
  * `pmSchema.ts`'s own `footnote` node uses `content: "inline*"`, not
- * `"paragraph+"` — all still apply verbatim here.
+ * `"paragraph+"` — both still apply verbatim here. `ignoreMutation`,
+ * though, does *not* carry over its own unconditional `true` — see its own
+ * doc comment below for why, and `CommentThreadView`'s own matching note
+ * (this file), which hit and fixed the identical bug first.
  *
  * A footnote's own body is real, directly-editable PM content now — a
  * genuine simplification over the old per-node model's separate
@@ -564,8 +566,26 @@ export class FootnoteView implements NodeView {
     return event.target === this.marker
   }
 
-  ignoreMutation() {
-    return true
+  // Only exempts the marker/wrapper (outside `contentDOM`) — the prototype's
+  // own unconditional `true` (see this class's own doc comment) was aimed
+  // at the expand/collapse toggle's `wrapper.style.display` write, but it
+  // also silently swallowed every *real* edit inside `contentDOM`: a
+  // confirmed-live bug where backspacing a footnote's body down to empty
+  // (its content reduced to just the zero-width placeholder character —
+  // see `pmCommands.ts`'s own `insertFootnote`) and pressing Backspace once
+  // more — deleting what looks like "the last character" — deleted the
+  // *entire footnote* instead of leaving it empty. With every mutation
+  // inside `contentDOM` ignored, that last native deletion was never read
+  // back into the model at all, so the model and the DOM silently diverged
+  // until the browser's own post-edit selection landed somewhere PM
+  // reinterpreted as "select the whole node" on the very next keystroke.
+  // `CommentThreadView`'s own `ignoreMutation` (this file) hit the same
+  // class of bug first (nested-reply typing, not deletion) and already
+  // uses this exact pattern — letting PM actually read mutations inside
+  // `contentDOM` back into the model, the same way `SectionView`'s own
+  // `ignoreMutation` does for completely unrelated reasons.
+  ignoreMutation(record: ViewMutationRecord) {
+    return !this.contentDOM.contains(record.target as Node)
   }
 }
 

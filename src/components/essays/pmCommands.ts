@@ -64,6 +64,54 @@ export function preventJoinIntoSectionTitle(state: EditorState): boolean {
   return false
 }
 
+/**
+ * Guards against a real, confirmed-live browser `contentEditable` quirk:
+ * backspacing the very last bit of content out of a `footnote`'s own body
+ * (down to its zero-width placeholder, see `insertFootnote`'s own doc
+ * comment, or any other single remaining inline unit) doesn't just leave
+ * an empty footnote behind the way emptying any other node normally
+ * would. Left to the browser's own native deletion (what ordinarily
+ * handles a plain in-text Backspace — ProseMirror only steps in via the
+ * keymap for *structural* edits, relying on `contentEditable` plus its own
+ * after-the-fact DOM-change reading for everything else), the browser
+ * cleans up what's now a completely empty inline element as part of the
+ * very same edit — the same behavior that removes a now-empty `<b></b>`
+ * after deleting its last bolded character — and ProseMirror's own
+ * `readDOMChange` then faithfully (and correctly, given what it was
+ * handed) reports that as "delete the whole node," not "empty its
+ * content." Confirmed live: typing into a fresh footnote, then
+ * backspacing back down to nothing, deleted the entire footnote instead
+ * of leaving it empty and ready to type into again.
+ *
+ * Bound ahead of `keymap(baseKeymap)`'s own default Backspace chain
+ * (`PMEssayEditor.tsx`), same as `preventJoinIntoSectionTitle` right
+ * above — intercepts only this one specific transition (the cursor sits
+ * directly inside a `footnote`, exactly one inline unit away from being
+ * completely empty) and performs the deletion itself, as a plain,
+ * explicit transaction the browser's own native editing never gets a
+ * chance to touch. Every other Backspace inside a footnote (more than one
+ * unit of content left, so emptying it isn't imminent) falls through to
+ * the normal chain — ordinary native deletion — completely unchanged.
+ */
+export function preventFootnoteCollapse(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
+  const { selection } = state
+  if (!(selection instanceof TextSelection) || !selection.empty) return false
+  const $cursor = selection.$cursor
+  if (!$cursor) return false
+  const parent = $cursor.parent
+  if (parent.type.name !== 'footnote') return false
+  // Nothing before the cursor in this footnote to delete at all — not the
+  // "emptying it" transition this guards; let the default chain decide
+  // (e.g. selecting/removing the already-empty footnote itself).
+  if ($cursor.parentOffset === 0) return false
+  // More than one inline unit of content left — an ordinary in-text
+  // deletion that won't empty the node, safe to let the browser handle
+  // natively (and reap any native behavior, like spellcheck, that relies on it).
+  if (parent.content.size > 1) return false
+  if (dispatch) dispatch(state.tr.delete($cursor.pos - 1, $cursor.pos))
+  return true
+}
+
 /** `citationHtml`'s own `note` formatting (`lib/bibtex.ts`) — an explicit note wins, otherwise `pageNote` derives "pN" from a page number (empty if the source has no page numbers at all). Shared by every insertion command below, same as the old HTML-chip path shared it through `citationHtml` itself. */
 function resolveNote(source: Source, opts: { note?: string; page?: number; pageEnd?: number }): string | null {
   const note = opts.note?.trim() || pageNote(source, opts.page, opts.pageEnd)
