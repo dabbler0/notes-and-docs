@@ -3,7 +3,7 @@ import { deleteBlobTracked } from '../storage/pendingBlobDeletions'
 import { id } from '../lib/id'
 import { displayAuthors, displayTitle } from '../lib/bibtex'
 import { gzipCompress, gzipDecompress } from '../lib/compression'
-import { buildSearchRegex } from '../lib/pdf'
+import { findPdfBankMatches } from '../lib/pageSearchCore'
 import { htmlToPlainText } from '../lib/textExtraction'
 import type { BibtexEntry, Source } from './types'
 
@@ -439,42 +439,35 @@ export interface PdfSearchHit {
 }
 
 /** Naive substring search across every source's extracted page text —
- * whitespace-tolerant (see `buildSearchRegex`) so a query typed with an
- * ordinary space still finds a phrase that happens to wrap across one of
- * the line/paragraph breaks `reflowTextItems` now preserves. The snippet
- * itself collapses any such break back down to a plain space, since it's
- * meant to read as a short, single-line preview rather than reproduce the
- * source's own line layout.
+ * whitespace-tolerant (see `findPdfBankMatches`/`buildSearchRegex`) so a
+ * query typed with an ordinary space still finds a phrase that happens to
+ * wrap across one of the line/paragraph breaks `reflowTextItems` now
+ * preserves. The snippet itself collapses any such break back down to a
+ * plain space, since it's meant to read as a short, single-line preview
+ * rather than reproduce the source's own line layout.
  *
  * Unlike `listSources()`, this genuinely needs every source's real content
  * — full-text search has no way around reading all of it — so it fetches
  * each one's `getSourceContent` explicitly rather than relying on
  * `listSources()` to have already loaded it (which it deliberately never
- * does). That cost is real but inherent to the feature, and it's only
- * paid when a search is actually run, not on every list render the way it
- * used to be before the split.
+ * does). That cost is real but inherent to the feature, and for a large
+ * enough PDF bank it's no longer negligible: `PdfSearchView` doesn't call
+ * this directly any more, instead running the equivalent scan in
+ * `pdfBankSearchWorker.ts` (via `usePdfBankSearch.ts`) off the main thread,
+ * with progress reported back as each source finishes. This main-thread
+ * version survives for anything that genuinely wants a single plain
+ * `Promise<PdfSearchHit[]>` with no worker involved (and is what the tests
+ * below exercise directly) — both ultimately run the same matching logic,
+ * `findPdfBankMatches`.
  */
 export async function searchPdfBank(query: string): Promise<PdfSearchHit[]> {
-  const regex = buildSearchRegex(query)
-  if (!regex) return []
   const sources = await listSources()
-  const withContent = await Promise.all(
-    sources
-      .filter((s) => s.pageCount > 0)
-      .map(async (source) => ({ source, pageHtml: await getSourceContent(source.id) })),
-  )
   const hits: PdfSearchHit[] = []
-  for (const { source, pageHtml } of withContent) {
-    pageHtml.map(htmlToPlainText).forEach((text, idx) => {
-      regex.lastIndex = 0
-      const m = regex.exec(text)
-      if (m) {
-        const start = Math.max(0, m.index - 60)
-        const end = Math.min(text.length, m.index + m[0].length + 60)
-        const snippet = ((start > 0 ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '')).replace(/\s+/g, ' ')
-        hits.push({ source, page: idx + 1, snippet })
-      }
-    })
+  for (const source of sources.filter((s) => s.pageCount > 0)) {
+    const pageTexts = (await getSourceContent(source.id)).map(htmlToPlainText)
+    for (const { page, snippet } of findPdfBankMatches(pageTexts, query)) {
+      hits.push({ source, page, snippet })
+    }
   }
   return hits
 }

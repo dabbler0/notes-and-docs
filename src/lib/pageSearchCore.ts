@@ -5,6 +5,12 @@
  * has no `pdfjs-dist` dependency and can be imported into `searchWorker.ts`
  * on its own, without dragging pdf.js's own worker setup and CDN URLs into
  * a worker that has nothing to do with rendering a PDF.
+ *
+ * `findPdfBankMatches` (below) is the same kind of extraction, for the
+ * *other* search worker (`pdfBankSearchWorker.ts`, used by
+ * `models/sourcesRepo.ts`'s own `searchPdfBank`) — searching across every
+ * stored source rather than within one already-open document, but the same
+ * "build a regex, scan plain text, carve out a snippet" logic either way.
  */
 
 /** One occurrence of a search query within a PDF's extracted page texts, in
@@ -62,4 +68,36 @@ export function findPdfMatches(pageTexts: string[], query: string): PdfMatch[] {
     }
   }
   return matches
+}
+
+/** One snippet-worthy hit within a single source's extracted page text — at
+ * most one per page (same as `searchPdfBank` always has: a page that
+ * matches multiple times still only contributes its first occurrence,
+ * since the snippet is meant as a short "here's roughly where" preview, not
+ * an exhaustive in-page match list the way `findPdfMatches` is). */
+export interface PdfBankMatch {
+  page: number
+  snippet: string
+}
+
+/** Finds the first match (if any) on each of `pageTexts`, each carved into a
+ * short, single-line, whitespace-collapsed preview around the hit — the
+ * matching logic behind `searchPdfBank` (`models/sourcesRepo.ts`), factored
+ * out here so it's shared verbatim with `pdfBankSearchWorker.ts`, which runs
+ * the same scan off the main thread across every stored source at once. */
+export function findPdfBankMatches(pageTexts: string[], query: string): PdfBankMatch[] {
+  const regex = buildSearchRegex(query)
+  if (!regex) return []
+  const hits: PdfBankMatch[] = []
+  pageTexts.forEach((text, idx) => {
+    regex.lastIndex = 0
+    const m = regex.exec(text)
+    if (m) {
+      const start = Math.max(0, m.index - 60)
+      const end = Math.min(text.length, m.index + m[0].length + 60)
+      const snippet = ((start > 0 ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '')).replace(/\s+/g, ' ')
+      hits.push({ page: idx + 1, snippet })
+    }
+  })
+  return hits
 }

@@ -858,12 +858,36 @@ search would fail because a space and a newline aren't the same character.
 `buildSearchRegex` in `lib/pdf.ts` builds a case-insensitive regex where
 any run of whitespace *in the query* matches any run of whitespace *in the
 text* — used by `findPdfMatches` (in-document search in both viewers),
-`TextViewer`'s own match highlighting, and `searchPdfBank` (the global
-"Search PDFs" tab), so all three keep finding matches exactly as they did
-before line breaks were added back into the extracted text. The "Search
-PDFs" tab's own result snippets still collapse any such break back down to
-a single space, since a snippet is meant to read as a short, single-line
-preview rather than reproduce the source's own line layout.
+`TextViewer`'s own match highlighting, and `findPdfBankMatches`/
+`searchPdfBank` (the global "Search PDFs" tab), so all three keep finding
+matches exactly as they did before line breaks were added back into the
+extracted text. The "Search PDFs" tab's own result snippets still collapse
+any such break back down to a single space, since a snippet is meant to
+read as a short, single-line preview rather than reproduce the source's own
+line layout.
+
+The "Search PDFs" tab itself runs off the main thread, in
+`pdfBankSearchWorker.ts` (driven by `usePdfBankSearch.ts`), rather than
+calling `searchPdfBank` directly the way it used to — for a PDF bank with
+many sources, decompressing and text-extracting every one of them is real
+work, enough to visibly freeze the UI if run straight from a render, the
+same reasoning `searchWorker.ts` already applies to in-document search.
+Unlike that worker (handed already-extracted plain text, since the cost
+there is just the final regex scan), this one does the whole pipeline
+itself — its own IndexedDB connection, its own decompression, its own
+HTML-to-text step (`htmlToPlainTextForSearch`, a regex-based stand-in for
+`textExtraction.ts`'s own DOM-based `htmlToPlainText` — DOMParser's
+support inside a Worker is inconsistent enough across browsers that this
+worker can't rely on it; see that function's own doc comment for the
+closed-grammar assumption that makes a regex approach safe here, and
+`__tests__/htmlToPlainTextForSearch.test.ts` for the parity tests against
+the real one) — and reports progress back (sources scanned so far) after
+each source, which the "Search PDFs" tab renders as a real, numeric
+progress bar rather than an indeterminate spinner. `searchPdfBank` itself
+still exists, unchanged in behavior, for any caller (the tests included)
+that wants a single plain `Promise<PdfSearchHit[]>` with no worker
+involved — both it and the worker run the same matching logic,
+`findPdfBankMatches`.
 
 **Essay trees & versioning.** An essay is a tree of `EssayNode`s (sections/
 subsections). Each node has:

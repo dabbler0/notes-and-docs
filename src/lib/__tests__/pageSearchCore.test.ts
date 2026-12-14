@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildSearchRegex, findPdfMatches } from '../pageSearchCore'
+import { buildSearchRegex, findPdfBankMatches, findPdfMatches } from '../pageSearchCore'
 
 describe('findPdfMatches', () => {
   it('finds a single occurrence on a single page', () => {
@@ -53,6 +53,44 @@ describe('findPdfMatches', () => {
   it('finds a match whose query has a space where the text has a paragraph break', () => {
     const matches = findPdfMatches(['End of one paragraph.\n\nStart of the next.'], 'paragraph. start')
     expect(matches).toEqual([{ page: 1, indexInPage: 0 }])
+  })
+})
+
+describe('findPdfBankMatches', () => {
+  it('returns one hit per matching page, with a short snippet around it', () => {
+    const hits = findPdfBankMatches(['the quick brown fox jumps over the lazy dog'], 'fox')
+    expect(hits).toEqual([{ page: 1, snippet: 'the quick brown fox jumps over the lazy dog' }])
+  })
+
+  it('only takes the first occurrence on a page, unlike findPdfMatches', () => {
+    const hits = findPdfBankMatches(['cat cat cat'], 'cat')
+    expect(hits).toHaveLength(1)
+  })
+
+  it('skips a page with no match but still reports later pages, 1-indexed', () => {
+    const hits = findPdfBankMatches(['no match here', 'this one has fox in it'], 'fox')
+    expect(hits).toEqual([{ page: 2, snippet: 'this one has fox in it' }])
+  })
+
+  it('truncates a long page down to a short snippet around the hit, with ellipses', () => {
+    const text = 'x'.repeat(100) + 'NEEDLE' + 'y'.repeat(100)
+    const hits = findPdfBankMatches([text], 'NEEDLE')
+    expect(hits).toHaveLength(1)
+    expect(hits[0].snippet.startsWith('…')).toBe(true)
+    expect(hits[0].snippet.endsWith('…')).toBe(true)
+    expect(hits[0].snippet).toContain('NEEDLE')
+    expect(hits[0].snippet.length).toBeLessThan(text.length)
+  })
+
+  it('collapses whitespace (line/paragraph breaks) in the snippet to plain spaces', () => {
+    const hits = findPdfBankMatches(['End of one paragraph.\n\nStart of the next bit.'], 'paragraph. start')
+    expect(hits[0].snippet).not.toMatch(/\n/)
+    expect(hits[0].snippet).toContain('paragraph. Start')
+  })
+
+  it('returns nothing for a blank query or no pages', () => {
+    expect(findPdfBankMatches(['some text'], '')).toEqual([])
+    expect(findPdfBankMatches([], 'anything')).toEqual([])
   })
 })
 

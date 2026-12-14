@@ -2284,6 +2284,31 @@ select {
   padding: 60px 20px;
 }
 
+/* `PdfSearchView`'s own "searching every stored PDF" progress bar — see
+ * `usePdfBankSearch.ts`'s own doc comment for why this is real, worker-
+ * reported progress (sources scanned so far) rather than an indeterminate
+ * spinner. */
+.progress-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.progress-bar-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 120ms ease-out;
+}
+
+.progress-bar-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 6px;
+  font-size: 12.5px;
+}
+
 .version-list {
   display: flex;
   flex-direction: column;

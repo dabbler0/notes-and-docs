@@ -1,5 +1,5 @@
 import { useState } from 'preact/hooks'
-import { searchPdfBank, type PdfSearchHit } from '../../models/sourcesRepo'
+import { usePdfBankSearch } from '../../lib/usePdfBankSearch'
 import { displayTitle } from '../../lib/bibtex'
 import { SourceWorkspace } from './SourceWorkspace'
 import { Icon } from '../Icon'
@@ -18,14 +18,12 @@ function highlight(snippet: string, query: string) {
 
 export function PdfSearchView() {
   const [query, setQuery] = useState('')
-  const [hits, setHits] = useState<PdfSearchHit[]>([])
-  const [searched, setSearched] = useState(false)
   const [opened, setOpened] = useState<{ id: string; page: number } | null>(null)
+  const { hits, searching, progress, searched, run, cancel } = usePdfBankSearch()
 
-  async function runSearch(e: Event) {
+  function runSearch(e: Event) {
     e.preventDefault()
-    setHits(await searchPdfBank(query))
-    setSearched(true)
+    run(query)
   }
 
   // A hit opens as its own full screen (see SourceWorkspace), straight to
@@ -40,15 +38,29 @@ export function PdfSearchView() {
       <div className="page-header">
         <h1>Search the PDF bank</h1>
       </div>
-      <form onSubmit={runSearch} className="search-bar" style={{ maxWidth: 560, marginBottom: 24 }}>
+      <form onSubmit={runSearch} className="search-bar" style={{ maxWidth: 560, marginBottom: 12 }}>
         <Icon name="search" className="muted-icon" />
         <input autoFocus placeholder="Search for a quote or phrase across every stored PDF…" value={query} onInput={(e) => setQuery((e.target as HTMLInputElement).value)} />
-        <button type="submit" className="btn btn-sm btn-primary">
-          Search
+        <button type="submit" className="btn btn-sm btn-primary" disabled={searching}>
+          {searching ? 'Searching…' : 'Search'}
         </button>
       </form>
 
-      {searched && hits.length === 0 && <p className="empty-state">No matches for “{query}”.</p>}
+      {searching && (
+        <div className="search-progress" style={{ maxWidth: 560, marginBottom: 24 }}>
+          <div className="progress-bar">
+            <div className="progress-bar-fill" style={{ width: progress ? `${(100 * progress.done) / Math.max(1, progress.total)}%` : '0%' }} />
+          </div>
+          <div className="progress-bar-label muted">
+            {progress ? `Searched ${progress.done} of ${progress.total} sources…` : 'Starting…'}
+            <button type="button" className="btn-link-muted" onClick={cancel}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!searching && searched && hits.length === 0 && <p className="empty-state">No matches for “{query}”.</p>}
 
       <div className="hit-list">
         {hits.map((h, i) => (
