@@ -71,6 +71,29 @@ const IFRAME_CSP =
  * own height-setting effect's doc comment), so suppressing overflow there
  * would hide real content instead of a rounding artifact.
  */
+/**
+ * `Selection.toString()` over this component's own rendered page (or
+ * `ReaderMode`'s own `ReaderTextPage`, the other caller) — but with every
+ * U+00A0 (non-breaking space) turned back into a plain, breakable one
+ * first. `extractLayoutPageHtml` (`lib/textExtraction.ts`) deliberately
+ * writes `&nbsp;` rather than a plain space between two independently
+ * positioned runs, specifically so a native selection doesn't silently drop
+ * that whitespace — see that function's own doc comment for why a plain
+ * space doesn't survive serialization there. That's the right choice for
+ * *preserving* the gap, but it means the browser hands back a real NBSP
+ * character once the selection is actually read out, which then ends up
+ * quoted verbatim into an essay — confirmed directly: common enough to
+ * notice (nearly every inter-word gap in a layout-extracted page goes
+ * through this), and a non-breaking space is exactly what it sounds like:
+ * ProseMirror (like any renderer) never wraps a line there, so a quote
+ * pulled this way can run off the page instead of wrapping normally.
+ * NBSP's job is done by the time a selection has already been made — turning
+ * it back into an ordinary space here loses nothing a quoted excerpt needs.
+ */
+export function selectionToQuoteText(sel: Selection | null): string {
+  return (sel ? sel.toString() : '').replace(/\u00a0/g, ' ')
+}
+
 export function buildSrcDoc(sanitizedHtml: string, opts?: { suppressScrollbars?: boolean }): string {
   const extraStyle = opts?.suppressScrollbars ? 'html,body{overflow:hidden;}' : ''
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${IFRAME_CSP}"><style>${IFRAME_STYLE}${extraStyle}</style></head><body>${sanitizedHtml}</body></html>`
@@ -240,8 +263,7 @@ export function TextViewer({
 
       if (onSelectionChange) {
         doc.addEventListener('mouseup', () => {
-          const sel = doc.getSelection()
-          const text = sel ? sel.toString() : ''
+          const text = selectionToQuoteText(doc.getSelection())
           if (text.trim()) onSelectionChange(text)
         })
       }

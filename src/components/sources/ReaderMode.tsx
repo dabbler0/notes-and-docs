@@ -7,7 +7,7 @@ import { reconstructSelectedText, type SelectableTextItem } from '../../lib/pdfS
 import { sanitizePageHtml } from '../../lib/sanitizeHtml'
 import { htmlToPlainText } from '../../lib/textExtraction'
 import { usePageSearch, type PageSearchState } from '../../lib/usePageSearch'
-import { applyQuoteHighlights, applySearchHighlights, buildSrcDoc, measureContentBox } from './TextViewer'
+import { applyQuoteHighlights, applySearchHighlights, buildSrcDoc, measureContentBox, selectionToQuoteText } from './TextViewer'
 import { renderPdfTextLayer } from '../../lib/pdfTextLayer'
 import { Icon } from '../Icon'
 import type { Bookmark, QuoteBankEntry, Source } from '../../models/types'
@@ -745,8 +745,7 @@ function ReaderTextPage({
         // page in a two-page spread, so no extra containment check is
         // needed here the way the non-iframe PDF path needs one.
         doc.addEventListener('selectionchange', () => {
-          const sel = doc.getSelection()
-          const text = sel ? sel.toString() : ''
+          const text = selectionToQuoteText(doc.getSelection())
           if (text.trim()) onSelectionChange(text)
         })
       }
