@@ -93,6 +93,35 @@ export function parseBibtex(src: string): BibtexEntry[] {
   return entries
 }
 
+/**
+ * Escapes the two characters a BibTeX/biblatex field VALUE (not a key, not
+ * a field name) can never safely contain raw, whatever else is going on in
+ * that field — confirmed directly: an unescaped "&" in a journal or
+ * publisher name (ordinary real bibliographic data — "Journal of Foo &
+ * Bar") compiles to "Misplaced alignment tab character", which aborts the
+ * whole document and leaves *every* citation showing as undefined in the
+ * rendered PDF, not just the one entry with the stray "&" — exactly the
+ * "references.bib has the entries, but citations don't resolve" symptom.
+ * A raw "%" has the same kind of always-unsafe status: it starts a LaTeX
+ * comment, silently truncating the rest of that physical line once the
+ * field is actually typeset.
+ *
+ * Deliberately narrower than `texEscape` (used for this app's own exported
+ * prose, which is never meant to contain real LaTeX markup): a BibTeX
+ * field is conventionally LaTeX source already, not plain text — a
+ * hand-authored or tool-exported entry routinely carries its own
+ * intentional `\emph{}`, math (`$\alpha$`), a `{Capitalized}` protection
+ * group, or a TeX accent macro (`\'{e}`) on purpose, all left untouched
+ * here. "&" and "%" are the only two characters with no such legitimate
+ * unescaped use in a field value either way, so they're the only ones
+ * escaped — and only when not already escaped (an already-correct `\&` or
+ * `\%`, e.g. in a pasted BibTeX entry that already got this right, is left
+ * alone rather than turned into a broken double escape).
+ */
+function escapeBibtexFieldValue(s: string): string {
+  return s.replace(/(?<!\\)[&%]/g, (m) => `\\${m}`)
+}
+
 export function formatBibtex(entry: BibtexEntry): string {
   const fieldOrder = [
     'title',
@@ -112,7 +141,7 @@ export function formatBibtex(entry: BibtexEntry): string {
     'note',
   ]
   const keys = [...fieldOrder.filter((f) => f in entry.fields), ...Object.keys(entry.fields).filter((f) => !fieldOrder.includes(f))]
-  const body = keys.map((k) => `  ${k} = {${entry.fields[k]}}`).join(',\n')
+  const body = keys.map((k) => `  ${k} = {${escapeBibtexFieldValue(entry.fields[k])}}`).join(',\n')
   return `@${entry.type}{${entry.key},\n${body}\n}`
 }
 

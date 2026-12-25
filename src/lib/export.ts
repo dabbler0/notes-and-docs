@@ -1454,10 +1454,77 @@ function htmlToLatexBlocks(html: string, ctx: LatexCtx): string[] {
   return blocks
 }
 
+/**
+ * Assembles the full `.tex` document — preamble, title, abstract (if any),
+ * body, bibliography — shared by `essayToLatex` and `pmEssayToLatex`, which
+ * only differ in how they walk their own document model to produce `body`/
+ * `abstractLatex`.
+ *
+ * `amsart`, 12pt, 1in margins (`geometry`), double-spaced (`setspace`'s own
+ * `\doublespacing`) — a standard manuscript-style preamble, replacing the
+ * bare `\documentclass{article}` this used to emit with no sizing/spacing
+ * options at all.
+ *
+ * The abstract (when there is one) goes in a real `\begin{abstract}...
+ * \end{abstract}` environment, placed *before* `\maketitle` — not the
+ * `\abstract{...}` one-argument macro this used to emit, and not placed
+ * after `\maketitle` either: confirmed directly (compiling the generated
+ * output with `amsart`), `\abstract{}` isn't a macro `amsart` defines at
+ * all — it fails with a cascade of fatal errors ("You can't use `\end' in
+ * internal vertical mode", "Missing } inserted", "Extra \endgroup"), not a
+ * warning — and even the environment form, placed after `\maketitle`, only
+ * earns a "should precede \maketitle" warning rather than failing outright.
+ * `article` tolerates `\abstract{}` fine (it's `amsart`'s own stricter
+ * abstract handling that doesn't), but there's no reason to keep two
+ * different abstract conventions depending on document class when the
+ * environment form, placed correctly, works under both.
+ *
+ * Previously, every blank-line separator `body`'s own callers deliberately
+ * push between blocks (e.g. `body.push(block, '')`) was being thrown away
+ * by a blanket `.filter((l) => l !== '')` over the *entire* assembled
+ * array — meant only to drop the couple of conditionally-empty preamble
+ * lines above (`usesBiblatex ? ... : ''`), but just as happily matching
+ * every intentional blank line in `body` too, which left consecutive
+ * paragraphs joined by a single `\n` in the final `.join('\n')` — in LaTeX,
+ * exactly the same as no break at all, since only a genuinely blank line
+ * (`\n\n`) starts a new paragraph. Confirmed directly: two one-line
+ * paragraphs came out as one unbroken line of text. Fixed by filtering
+ * only the small, local `header` array that actually has conditionally-
+ * empty entries, and leaving `body`'s own spacing alone.
+ */
+function buildLatexDocument(opts: { title: string; body: string[]; abstractLatex: string; citeCmd: string }): string {
+  const usesBiblatex = opts.citeCmd === '\\footcite'
+  const header = [
+    '\\documentclass[12pt]{amsart}',
+    '\\usepackage[utf8]{inputenc}',
+    '\\usepackage[margin=1in]{geometry}',
+    '\\usepackage{setspace}',
+    '\\doublespacing',
+    '\\usepackage{hyperref}',
+    usesBiblatex ? '\\usepackage{biblatex}' : '\\usepackage{natbib}',
+    usesBiblatex ? '\\addbibresource{references.bib}' : '',
+  ].filter((l) => l !== '')
+  return [
+    ...header,
+    `\\title{${texEscape(opts.title)}}`,
+    '\\begin{document}',
+    ...(opts.abstractLatex ? [`\\begin{abstract}\n${opts.abstractLatex}\n\\end{abstract}`] : []),
+    '\\maketitle',
+    '',
+    ...opts.body,
+    usesBiblatex ? '\\printbibliography' : '\\bibliographystyle{plain}\n\\bibliography{references}',
+    '\\end{document}',
+    '',
+  ]
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+}
+
 export function essayToLatex(essay: Essay, nodeMap: Map<string, EssayNode>, sources: Map<string, Source>, opts: { citeCommand?: '\\cite' | '\\footcite' } = {}): string {
   const citeCmd = opts.citeCommand ?? '\\cite'
   const ctx: LatexCtx = { sources, citeCmd, footnotesById: new Map() }
   const body: string[] = []
+  let abstractLatex = ''
   const root = nodeMap.get(essay.rootNodeId)
   // See `addPrintChrome`'s own matching exception — the abstract (if
   // there is one) is always the root's own first child, so its id is
@@ -1471,18 +1538,17 @@ export function essayToLatex(essay: Essay, nodeMap: Map<string, EssayNode>, sour
     }
     for (const footnote of nodeFootnotes(node)) ctx.footnotesById.set(footnote.id, footnote.content)
     if (isAbstract) {
-      // `\abstract{}` takes its content as one macro argument — plain
-      // text/inline markup, same as everywhere else in this file, but
-      // not a place for the block-level `\section{}`/list/quote
-      // structure a normal node's own child subsections could produce,
-      // so only this node's own text segments go inside the braces; any
-      // (unusual, but not disallowed) subsections of their own still
-      // render normally, right after it, as real `\section{}`s.
+      // This node's own text segments only — not the block-level
+      // `\section{}`/list/quote structure a normal node's own child
+      // subsections could produce, since those render as real `\section{}`s
+      // right after it instead (see `buildLatexDocument`'s own doc comment
+      // for where this ends up: a real `abstract` environment, before
+      // `\maketitle`, not inlined into `body` here).
       const ownBlocks: string[] = []
       for (const seg of parseSegments(node.draftContent)) {
         if (seg.kind === 'text') ownBlocks.push(...htmlToLatexBlocks(seg.html, ctx))
       }
-      body.push(`\\abstract{${ownBlocks.join('\n\n')}}`, '')
+      abstractLatex = ownBlocks.join('\n\n')
       for (const seg of parseSegments(node.draftContent)) {
         if (seg.kind === 'child') {
           const child = nodeMap.get(seg.childId)
@@ -1503,27 +1569,7 @@ export function essayToLatex(essay: Essay, nodeMap: Map<string, EssayNode>, sour
   }
   if (root) renderNode(root, 0)
 
-  const usesBiblatex = citeCmd === '\\footcite'
-  return (
-    [
-      '\\documentclass{article}',
-      '\\usepackage[utf8]{inputenc}',
-      '\\usepackage{hyperref}',
-      usesBiblatex ? '\\usepackage{biblatex}' : '\\usepackage{natbib}',
-      usesBiblatex ? '\\addbibresource{references.bib}' : '',
-      `\\title{${texEscape(essay.title)}}`,
-      '\\begin{document}',
-      '\\maketitle',
-      '',
-      ...body,
-      usesBiblatex ? '\\printbibliography' : '\\bibliographystyle{plain}\n\\bibliography{references}',
-      '\\end{document}',
-      '',
-    ]
-      .filter((l) => l !== '')
-      .join('\n')
-      .replace(/\n{3,}/g, '\n\n')
-  )
+  return buildLatexDocument({ title: essay.title, body, abstractLatex, citeCmd })
 }
 
 // ---- LaTeX (PM doc -> text) — Stage B5's own counterpart, ported from the
@@ -1666,11 +1712,12 @@ function tableToLatexPm(table: PMNode, ctx: PmLatexCtx): string {
   return `\\begin{tabular}{${colSpec}}\n\\hline\n${body.join('\n')}\n\\end{tabular}`
 }
 
-/** The PM-doc equivalent of `essayToLatex` above — same document shape (`\documentclass{article}` + `natbib`/`biblatex` depending on `citeCommand`), same abstract special-case: the root section's own *first* `section`-type child, if its title is exactly "Abstract" (`isAbstractTitle`), becomes a plain `\abstract{}` macro argument (its own text content only, not the block-level structure a normal section's subsections could produce) rather than a numbered `\section{}`, the same structural exception `addPrintChrome`/`pmEssayToMarkdown` both make for it. */
+/** The PM-doc equivalent of `essayToLatex` above — same document shape (see `buildLatexDocument`), same abstract special-case: the root section's own *first* `section`-type child, if its title is exactly "Abstract" (`isAbstractTitle`), becomes the `abstract` environment `buildLatexDocument` places before `\maketitle` (its own text content only, not the block-level structure a normal section's subsections could produce) rather than a numbered `\section{}`, the same structural exception `addPrintChrome`/`pmEssayToMarkdown` both make for it. */
 export function pmEssayToLatex(title: string, doc: PMNode, sources: Map<string, Source>, opts: { citeCommand?: '\\cite' | '\\footcite' } = {}): string {
   const citeCmd = opts.citeCommand ?? '\\cite'
   const ctx: PmLatexCtx = { sources, citeCmd }
   const body: string[] = []
+  let abstractLatex = ''
   const root = doc.firstChild!
   let abstractIndex = -1
   root.forEach((child, _offset, index) => {
@@ -1688,7 +1735,7 @@ export function pmEssayToLatex(title: string, doc: PMNode, sources: Map<string, 
         const block = blockToLatexPm(child, ctx)
         if (block) ownBlocks.push(block)
       })
-      body.push(`\\abstract{${ownBlocks.join('\n\n')}}`, '')
+      abstractLatex = ownBlocks.join('\n\n')
       section.forEach((child) => {
         if (child.type.name === 'section') renderSection(child, depth + 1, false)
       })
@@ -1707,25 +1754,7 @@ export function pmEssayToLatex(title: string, doc: PMNode, sources: Map<string, 
   }
   renderSection(root, 0, false)
 
-  const usesBiblatex = citeCmd === '\\footcite'
-  return [
-    '\\documentclass{article}',
-    '\\usepackage[utf8]{inputenc}',
-    '\\usepackage{hyperref}',
-    usesBiblatex ? '\\usepackage{biblatex}' : '\\usepackage{natbib}',
-    usesBiblatex ? '\\addbibresource{references.bib}' : '',
-    `\\title{${texEscape(title)}}`,
-    '\\begin{document}',
-    '\\maketitle',
-    '',
-    ...body,
-    usesBiblatex ? '\\printbibliography' : '\\bibliographystyle{plain}\n\\bibliography{references}',
-    '\\end{document}',
-    '',
-  ]
-    .filter((l) => l !== '')
-    .join('\n')
-    .replace(/\n{3,}/g, '\n\n')
+  return buildLatexDocument({ title, body, abstractLatex, citeCmd })
 }
 
 // ---- Shared: which sources does this essay actually cite? -------------

@@ -1510,6 +1510,24 @@ versioned snapshot:
   footnotes round-trip the cleanest of the three formats here: LaTeX's own
   `\footnote{...}` is inline and self-numbering, so a footnote-ref marker
   converts straight to one, no separate label or definition needed.
+  `buildLatexDocument` (`lib/export.ts`, shared by both the old-model and
+  PM-doc exporters) assembles the preamble: `\documentclass[12pt]{amsart}`,
+  1in margins (`geometry`), double-spaced (`setspace`'s `\doublespacing`).
+  An essay's own abstract (its root's first child, titled exactly
+  "Abstract") becomes a real `\begin{abstract}...\end{abstract}`
+  environment placed *before* `\maketitle` — not the one-argument
+  `\abstract{}` macro this used to emit: confirmed directly, `amsart`
+  doesn't define that macro at all (it fails outright, not just a
+  warning), and even the environment form needs to precede `\maketitle` or
+  `amsart` warns about it. `formatBibtex` (`lib/bibtex.ts`) escapes a raw
+  `&`/`%` in a field value — confirmed directly, an unescaped `&` in an
+  ordinary journal/publisher name ("Journal of Foo & Bar") crashes the
+  whole document's citation resolution, not just that one entry, which is
+  what "the `.bib` file has the entries but nothing cites correctly in
+  Overleaf" usually turns out to mean. Deliberately narrower than
+  `texEscape` (used for this app's own prose): the rest of a BibTeX field's
+  own conventional LaTeX markup (accents, `\emph{}`, `{Capitalization}`
+  protection) is left untouched.
 
 **Making a new version.** Clicking a section's version pill (`vN`) is a
 single explicit action, not a dialog: it freezes the current text into a

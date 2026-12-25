@@ -4,6 +4,7 @@ import {
   citationLabel,
   citationPage,
   extractLegacyCitationNote,
+  formatBibtex,
   formatCitation,
   formatPageRangeInput,
   pageNote,
@@ -370,5 +371,32 @@ describe('extractLegacyCitationNote', () => {
 
   it('still reads a genuine page range when it does not match the year at all', () => {
     expect(extractLegacyCitationNote('(Smith, 2020, pp. 12-15)', '2020')).toBe('pp12-15')
+  })
+})
+
+describe('formatBibtex', () => {
+  it('renders a well-formed entry with fields in a sensible order', () => {
+    const entry: BibtexEntry = { type: 'article', key: 'smith2020', fields: { title: 'A Paper', author: 'Smith', year: '2020' } }
+    expect(formatBibtex(entry)).toBe('@article{smith2020,\n  title = {A Paper},\n  author = {Smith},\n  year = {2020}\n}')
+  })
+
+  it('escapes an unescaped "&" in a field value — confirmed directly to otherwise crash the whole document\'s citations when compiled (biblatex/biber: "Misplaced alignment tab character"), not just that one entry', () => {
+    const entry: BibtexEntry = { type: 'article', key: 'k', fields: { journal: 'Journal of Foo & Bar' } }
+    expect(formatBibtex(entry)).toContain('journal = {Journal of Foo \\& Bar}')
+  })
+
+  it('escapes an unescaped "%" in a field value, which otherwise comments out the rest of its line once typeset', () => {
+    const entry: BibtexEntry = { type: 'article', key: 'k', fields: { note: '100% complete' } }
+    expect(formatBibtex(entry)).toContain('note = {100\\% complete}')
+  })
+
+  it('leaves an already-escaped "\\&"/"\\%" alone, rather than double-escaping it', () => {
+    const entry: BibtexEntry = { type: 'article', key: 'k', fields: { note: 'A \\& B, 50\\% done' } }
+    expect(formatBibtex(entry)).toContain('note = {A \\& B, 50\\% done}')
+  })
+
+  it('leaves intentional LaTeX markup in a field value untouched — unlike exported prose, a BibTeX field is conventionally LaTeX source already', () => {
+    const entry: BibtexEntry = { type: 'article', key: 'k', fields: { title: 'On the \\emph{Foo} of {IBM} and $\\alpha$ Particles' } }
+    expect(formatBibtex(entry)).toContain("title = {On the \\emph{Foo} of {IBM} and $\\alpha$ Particles}")
   })
 })

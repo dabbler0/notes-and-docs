@@ -393,13 +393,44 @@ describe('citations in the LaTeX export', () => {
   })
 })
 
+describe('essayToLatex: document preamble and paragraph spacing', () => {
+  it('uses amsart, 12pt, 1in margins, and double-spacing', () => {
+    const root = makeNode({ id: 'root', draftContent: '<p>Body.</p>' })
+    const tex = essayToLatex(makeEssay('root'), new Map([['root', root]]), new Map())
+    expect(tex).toContain('\\documentclass[12pt]{amsart}')
+    expect(tex).toContain('\\usepackage[margin=1in]{geometry}')
+    expect(tex).toContain('\\usepackage{setspace}')
+    expect(tex).toContain('\\doublespacing')
+  })
+
+  it('separates two paragraphs with a real blank line, not a single line break LaTeX would render as no break at all', () => {
+    // A real, confirmed-live bug: a blanket `.filter((l) => l !== '')` over
+    // the whole assembled document used to throw away every intentional
+    // blank-line separator between blocks, not just the couple of
+    // conditionally-empty preamble lines it was meant for — see
+    // buildLatexDocument's own doc comment.
+    const root = makeNode({ id: 'root', draftContent: '<p>First paragraph.</p><p>Second paragraph.</p>' })
+    const tex = essayToLatex(makeEssay('root'), new Map([['root', root]]), new Map())
+    expect(tex).toContain('First paragraph.\n\nSecond paragraph.')
+  })
+
+  it('still omits \\addbibresource for the natbib (\\cite) path, with no stray blank preamble line left behind', () => {
+    const root = makeNode({ id: 'root', draftContent: '<p>Body.</p>' })
+    const tex = essayToLatex(makeEssay('root'), new Map([['root', root]]), new Map())
+    expect(tex).not.toContain('\\addbibresource')
+    expect(tex).toContain('\\usepackage{hyperref}\n\\usepackage{natbib}\n\\title{')
+  })
+})
+
 describe('essayToLatex: abstract', () => {
-  it('renders the root\'s first child, titled exactly "Abstract", as \\abstract{} instead of \\section{}', () => {
+  it('renders the root\'s first child, titled exactly "Abstract", as a real abstract environment before \\maketitle, instead of \\section{}', () => {
     const root = makeNode({ id: 'root', draftContent: `${markerHtml('abs')}${markerHtml('a')}` })
     const abs = makeNode({ id: 'abs', title: 'Abstract', draftContent: '<p>A short summary.</p>' })
     const a = makeNode({ id: 'a', title: 'Introduction', draftContent: '<p>Body.</p>' })
     const tex = essayToLatex(makeEssay('root'), new Map([['root', root], ['abs', abs], ['a', a]]), new Map())
-    expect(tex).toContain('\\abstract{A short summary.}')
+    expect(tex).toContain('\\begin{abstract}\nA short summary.\n\\end{abstract}')
+    // Before \maketitle, not after — amsart requires this (see buildLatexDocument's own doc comment).
+    expect(tex.indexOf('\\begin{abstract}')).toBeLessThan(tex.indexOf('\\maketitle'))
     expect(tex).not.toContain('\\section{Abstract}')
     expect(tex).toContain('\\section{Introduction}')
   })
@@ -410,7 +441,7 @@ describe('essayToLatex: abstract', () => {
     const b = makeNode({ id: 'b', title: 'Abstract', draftContent: '<p>Not really an abstract.</p>' })
     const tex = essayToLatex(makeEssay('root'), new Map([['root', root], ['a', a], ['b', b]]), new Map())
     expect(tex).toContain('\\section{Abstract}')
-    expect(tex).not.toContain('\\abstract{')
+    expect(tex).not.toContain('\\begin{abstract}')
   })
 
   it('renders any (unusual, but real) subsections of the abstract as normal \\subsection{}s right after it', () => {
@@ -418,7 +449,7 @@ describe('essayToLatex: abstract', () => {
     const abs = makeNode({ id: 'abs', title: 'Abstract', draftContent: `<p>Summary.</p>${markerHtml('sub')}` })
     const sub = makeNode({ id: 'sub', title: 'A Subpoint', draftContent: '<p>Detail.</p>' })
     const tex = essayToLatex(makeEssay('root'), new Map([['root', root], ['abs', abs], ['sub', sub]]), new Map())
-    expect(tex).toContain('\\abstract{Summary.}')
+    expect(tex).toContain('\\begin{abstract}\nSummary.\n\\end{abstract}')
     expect(tex).toContain('\\subsection{A Subpoint}')
   })
 })
