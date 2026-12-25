@@ -1527,7 +1527,20 @@ versioned snapshot:
   Overleaf" usually turns out to mean. Deliberately narrower than
   `texEscape` (used for this app's own prose): the rest of a BibTeX field's
   own conventional LaTeX markup (accents, `\emph{}`, `{Capitalization}`
-  protection) is left untouched.
+  protection) is left untouched. `\footcite`'s own `biblatex` load gets
+  `citestyle=authortitle`, matching the author-title convention this
+  app's own citation rendering already defaults to elsewhere
+  (`bibtex.ts`'s `citationLabelAuthorTitle`). When the device-wide author
+  name (`lib/authorPreference.ts`, Sync → Your name) is set — the same
+  gate the PDF export's own author line uses — `buildLatexDocument` also
+  fills in `\author{}` (institution on its own line via `\\`, from the
+  same "Include institutional affiliation" checkbox the PDF export
+  already has), `\date{}` (`attributionDateText`), and `\thanks{}` for
+  the essay's own acknowledgements chip (`Essay.authorNote`) — as its own
+  top-level command right after `\author{}`, not nested inside it the way
+  plain `article` conventionally takes `\author{Name\thanks{...}}`:
+  confirmed directly, `amsart` rejects that nesting outright with a fatal
+  class-level error.
 
 **Making a new version.** Clicking a section's version pill (`vN`) is a
 single explicit action, not a dialog: it freezes the current text into a

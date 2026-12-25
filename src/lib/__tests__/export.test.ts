@@ -420,6 +420,63 @@ describe('essayToLatex: document preamble and paragraph spacing', () => {
     expect(tex).not.toContain('\\addbibresource')
     expect(tex).toContain('\\usepackage{hyperref}\n\\usepackage{natbib}\n\\title{')
   })
+
+  it('loads biblatex with citestyle=authortitle for the \\footcite path', () => {
+    const root = makeNode({ id: 'root', draftContent: '<p>Body.</p>' })
+    const tex = essayToLatex(makeEssay('root'), new Map([['root', root]]), new Map(), { citeCommand: '\\footcite' })
+    expect(tex).toContain('\\usepackage[citestyle=authortitle]{biblatex}')
+  })
+
+  it('omits \\author/\\date entirely when no author info is given, same as before', () => {
+    const root = makeNode({ id: 'root', draftContent: '<p>Body.</p>' })
+    const tex = essayToLatex(makeEssay('root'), new Map([['root', root]]), new Map())
+    expect(tex).not.toContain('\\author')
+    expect(tex).not.toContain('\\date')
+  })
+
+  it('renders \\author{} with just the name when no affiliation/thanks are given', () => {
+    const root = makeNode({ id: 'root', draftContent: '<p>Body.</p>' })
+    const tex = essayToLatex(makeEssay('root'), new Map([['root', root]]), new Map(), { author: { name: 'Jane Smith', date: 'January 1, 2024' } })
+    expect(tex).toContain('\\author{Jane Smith}')
+    expect(tex).toContain('\\date{January 1, 2024}')
+    // \author/\date come after \title, before \begin{document} — same
+    // \maketitle macros amsart expects set up ahead of time.
+    expect(tex.indexOf('\\title{')).toBeLessThan(tex.indexOf('\\author{'))
+    expect(tex.indexOf('\\author{')).toBeLessThan(tex.indexOf('\\begin{document}'))
+  })
+
+  it('appends the institutional affiliation on its own line via \\\\', () => {
+    const root = makeNode({ id: 'root', draftContent: '<p>Body.</p>' })
+    const tex = essayToLatex(makeEssay('root'), new Map([['root', root]]), new Map(), { author: { name: 'Jane Smith', affiliation: 'MIT', date: 'January 1, 2024' } })
+    expect(tex).toContain('\\author{Jane Smith \\\\ MIT}')
+  })
+
+  it('renders \\thanks{} (the acknowledgements chip) as its own top-level command right after \\author{}, not nested inside it', () => {
+    // amsart rejects \thanks{} nested inside \author{} outright (a fatal
+    // class-level error, "\thanks should be given separately, not inside
+    // author name") — confirmed directly by actually compiling it.
+    const root = makeNode({ id: 'root', draftContent: '<p>Body.</p>' })
+    const tex = essayToLatex(makeEssay('root'), new Map([['root', root]]), new Map(), {
+      author: { name: 'Jane Smith', affiliation: 'MIT', date: 'January 1, 2024', thanks: 'Thanks to my advisor.' },
+    })
+    expect(tex).toContain('\\author{Jane Smith \\\\ MIT}\n\\thanks{Thanks to my advisor.}\n\\date{January 1, 2024}')
+  })
+
+  it('omits \\thanks{} entirely when there is no acknowledgements text', () => {
+    const root = makeNode({ id: 'root', draftContent: '<p>Body.</p>' })
+    const tex = essayToLatex(makeEssay('root'), new Map([['root', root]]), new Map(), { author: { name: 'Jane Smith', date: 'January 1, 2024' } })
+    expect(tex).not.toContain('\\thanks')
+  })
+
+  it('escapes LaTeX-special characters in the author name, affiliation, date, and thanks text', () => {
+    const root = makeNode({ id: 'root', draftContent: '<p>Body.</p>' })
+    const tex = essayToLatex(makeEssay('root'), new Map([['root', root]]), new Map(), {
+      author: { name: 'A & B', affiliation: 'C & D', date: 'E & F', thanks: 'G & H' },
+    })
+    expect(tex).toContain('\\author{A \\& B \\\\ C \\& D}')
+    expect(tex).toContain('\\thanks{G \\& H}')
+    expect(tex).toContain('\\date{E \\& F}')
+  })
 })
 
 describe('essayToLatex: abstract', () => {

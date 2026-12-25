@@ -1491,8 +1491,43 @@ function htmlToLatexBlocks(html: string, ctx: LatexCtx): string[] {
  * paragraphs came out as one unbroken line of text. Fixed by filtering
  * only the small, local `header` array that actually has conditionally-
  * empty entries, and leaving `body`'s own spacing alone.
+ *
+ * `citestyle=authortitle` on biblatex — `\footcite`'s own footnote text
+ * then reads "Author, *Title*" rather than biblatex's default numeric
+ * style, matching the author-title convention the rest of this app's own
+ * citation rendering already defaults to elsewhere (`bibtex.ts`'s
+ * `citationLabelAuthorTitle`).
+ *
+ * `opts.author`, when given (`ExportDialog.tsx` only passes it at all when
+ * the device-wide author name — `lib/authorPreference.ts` — is actually
+ * set, same gate `addAuthorAttribution`'s own PDF-export call site already
+ * uses, so "no author name configured" behaves identically across both
+ * export paths: no `\author{}`/`\date{}` line at all, just whatever
+ * `\maketitle` does on its own), fills in the three other `\maketitle`
+ * macros a bare title alone leaves unset: `\author{}` (name, plus the
+ * institution on its own line via `\\`, when `opts.author.affiliation` is
+ * given — `ExportDialog.tsx`'s own "Include institutional affiliation"
+ * checkbox, the same one the PDF export path already has), `\date{}`
+ * (`opts.author.date`, already resolved to a real display string by
+ * `attributionDateText` — never blank, so this always renders whenever
+ * `opts.author` does, same as the PDF path's own date line), and
+ * `\thanks{}` (`opts.author.thanks` — `Essay.authorNote`, the
+ * thanks/acknowledgements/disclosures chip under the essay title — its own
+ * top-level command right after `\author{}`, *not* nested inside it the
+ * way plain `article` conventionally takes `\author{Name\thanks{...}}`:
+ * confirmed directly, `amsart` rejects that nesting outright with a fatal
+ * class-level error, "\thanks should be given separately, not inside
+ * author name" — the same idea as the small superscript
+ * `addAuthorAttribution` attaches to the PDF export's own author line,
+ * just addressed to its own command instead of nested markup).
  */
-function buildLatexDocument(opts: { title: string; body: string[]; abstractLatex: string; citeCmd: string }): string {
+function buildLatexDocument(opts: {
+  title: string
+  body: string[]
+  abstractLatex: string
+  citeCmd: string
+  author?: { name: string; affiliation?: string; date?: string; thanks?: string }
+}): string {
   const usesBiblatex = opts.citeCmd === '\\footcite'
   const header = [
     '\\documentclass[12pt]{amsart}',
@@ -1501,12 +1536,21 @@ function buildLatexDocument(opts: { title: string; body: string[]; abstractLatex
     '\\usepackage{setspace}',
     '\\doublespacing',
     '\\usepackage{hyperref}',
-    usesBiblatex ? '\\usepackage{biblatex}' : '\\usepackage{natbib}',
+    usesBiblatex ? '\\usepackage[citestyle=authortitle]{biblatex}' : '\\usepackage{natbib}',
     usesBiblatex ? '\\addbibresource{references.bib}' : '',
   ].filter((l) => l !== '')
+  const author = opts.author
+  const thanks = author?.thanks?.trim()
+  const authorLine = author ? `${texEscape(author.name)}${author.affiliation ? ` \\\\ ${texEscape(author.affiliation)}` : ''}` : ''
   return [
     ...header,
     `\\title{${texEscape(opts.title)}}`,
+    // `\thanks{}` is its own top-level command here, not nested inside
+    // `\author{}` the way plain `article` conventionally takes it —
+    // confirmed directly, `amsart` rejects that nesting outright
+    // ("\thanks should be given separately, not inside author name"), a
+    // fatal class-level error rather than a warning.
+    ...(author ? [`\\author{${authorLine}}`, ...(thanks ? [`\\thanks{${texEscape(thanks)}}`] : []), `\\date{${texEscape(author.date ?? '')}}`] : []),
     '\\begin{document}',
     ...(opts.abstractLatex ? [`\\begin{abstract}\n${opts.abstractLatex}\n\\end{abstract}`] : []),
     '\\maketitle',
@@ -1520,7 +1564,12 @@ function buildLatexDocument(opts: { title: string; body: string[]; abstractLatex
     .replace(/\n{3,}/g, '\n\n')
 }
 
-export function essayToLatex(essay: Essay, nodeMap: Map<string, EssayNode>, sources: Map<string, Source>, opts: { citeCommand?: '\\cite' | '\\footcite' } = {}): string {
+export function essayToLatex(
+  essay: Essay,
+  nodeMap: Map<string, EssayNode>,
+  sources: Map<string, Source>,
+  opts: { citeCommand?: '\\cite' | '\\footcite'; author?: { name: string; affiliation?: string; date?: string; thanks?: string } } = {},
+): string {
   const citeCmd = opts.citeCommand ?? '\\cite'
   const ctx: LatexCtx = { sources, citeCmd, footnotesById: new Map() }
   const body: string[] = []
@@ -1569,7 +1618,7 @@ export function essayToLatex(essay: Essay, nodeMap: Map<string, EssayNode>, sour
   }
   if (root) renderNode(root, 0)
 
-  return buildLatexDocument({ title: essay.title, body, abstractLatex, citeCmd })
+  return buildLatexDocument({ title: essay.title, body, abstractLatex, citeCmd, author: opts.author })
 }
 
 // ---- LaTeX (PM doc -> text) — Stage B5's own counterpart, ported from the
@@ -1713,7 +1762,12 @@ function tableToLatexPm(table: PMNode, ctx: PmLatexCtx): string {
 }
 
 /** The PM-doc equivalent of `essayToLatex` above — same document shape (see `buildLatexDocument`), same abstract special-case: the root section's own *first* `section`-type child, if its title is exactly "Abstract" (`isAbstractTitle`), becomes the `abstract` environment `buildLatexDocument` places before `\maketitle` (its own text content only, not the block-level structure a normal section's subsections could produce) rather than a numbered `\section{}`, the same structural exception `addPrintChrome`/`pmEssayToMarkdown` both make for it. */
-export function pmEssayToLatex(title: string, doc: PMNode, sources: Map<string, Source>, opts: { citeCommand?: '\\cite' | '\\footcite' } = {}): string {
+export function pmEssayToLatex(
+  title: string,
+  doc: PMNode,
+  sources: Map<string, Source>,
+  opts: { citeCommand?: '\\cite' | '\\footcite'; author?: { name: string; affiliation?: string; date?: string; thanks?: string } } = {},
+): string {
   const citeCmd = opts.citeCommand ?? '\\cite'
   const ctx: PmLatexCtx = { sources, citeCmd }
   const body: string[] = []
@@ -1754,7 +1808,7 @@ export function pmEssayToLatex(title: string, doc: PMNode, sources: Map<string, 
   }
   renderSection(root, 0, false)
 
-  return buildLatexDocument({ title, body, abstractLatex, citeCmd })
+  return buildLatexDocument({ title, body, abstractLatex, citeCmd, author: opts.author })
 }
 
 // ---- Shared: which sources does this essay actually cite? -------------

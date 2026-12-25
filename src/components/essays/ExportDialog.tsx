@@ -30,6 +30,7 @@ import {
 import { downloadBlob, filenameFor } from '../../lib/download'
 import { escapeHtml } from '../../lib/html'
 import { getAuthorAffiliation, getAuthorName } from '../../lib/authorPreference'
+import { attributionDateText } from '../../lib/renderDate'
 import type { Essay, EssayNode, Source } from '../../models/types'
 // Raw CSS/JS text / a base64 data: URI (Vite's `?raw`/`?inline` query
 // suffixes — forced regardless of the normal multi-file build's own
@@ -411,7 +412,14 @@ export function ExportDialog({ essay, nodeMap, doc, onClose }: { essay: Essay; n
       const sourceMap = new Map(all.map((s) => [s.id, s]))
       const usedIds = doc ? new Set(pmCitedSources(doc, sourceMap).map((s) => s.id)) : collectUsedSourceIds(nodeMap!)
       const usedSources = all.filter((s) => usedIds.has(s.id))
-      const tex = doc ? pmEssayToLatex(essay.title, doc, sourceMap, { citeCommand }) : essayToLatex(essay, nodeMap!, sourceMap, { citeCommand })
+      // Same "no author name configured, no attribution at all" gate
+      // `exportPdf`'s own `addAuthorAttribution` call uses, so the two
+      // export paths agree on when there's an author line to show at all.
+      const authorName = getAuthorName()
+      const author = authorName
+        ? { name: authorName, affiliation: includeAffiliation ? getAuthorAffiliation() : undefined, date: attributionDateText(essay.date), thanks: essay.authorNote }
+        : undefined
+      const tex = doc ? pmEssayToLatex(essay.title, doc, sourceMap, { citeCommand, author }) : essayToLatex(essay, nodeMap!, sourceMap, { citeCommand, author })
       const bib = sourcesToBibtex(usedSources)
       const zip = new JSZip()
       zip.file('main.tex', tex)
@@ -513,13 +521,15 @@ export function ExportDialog({ essay, nodeMap, doc, onClose }: { essay: Essay; n
           <div className="export-option-body">
             <div className="export-option-title">LaTeX project</div>
             <p className="muted">
-              main.tex — <code>\section</code>/<code>\subsection</code>/<code>\subsubsection</code> and deeper — plus a references.bib built from every source you've cited, zipped together.
+              main.tex (amsart, 12pt, 1in margins, double-spaced) — <code>\section</code>/<code>\subsection</code>/<code>\subsubsection</code> and deeper — plus a references.bib built from every source
+              you've cited, zipped together. If your name is set under Sync → Your name, it's added as <code>\author</code> (with <code>\thanks</code> for the acknowledgements chip under the title, if
+              you've set one), along with <code>\date</code> — and your institutional affiliation too, via the "Include institutional affiliation" checkbox above.
             </p>
             <label className="field-inline">
               Citation command
               <select value={citeCommand} onChange={(e) => setCiteCommand((e.target as HTMLSelectElement).value as '\\cite' | '\\footcite')}>
                 <option value="\cite">\cite (natbib)</option>
-                <option value="\footcite">\footcite (biblatex)</option>
+                <option value="\footcite">\footcite (biblatex, citestyle=authortitle)</option>
               </select>
             </label>
           </div>
