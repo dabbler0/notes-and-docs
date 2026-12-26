@@ -118,7 +118,7 @@ export function ExportDialog({ essay, nodeMap, doc, onClose }: { essay: Essay; n
   const [includeAffiliation, setIncludeAffiliation] = useState(true)
   const [citationStyle, setCitationStyle] = useState<PrintCitationStyle>('author-year')
   const [citationPlacement, setCitationPlacement] = useState<PrintCitationPlacement>('inline')
-  const [busy, setBusy] = useState<'md' | 'pdf' | 'tex' | null>(null)
+  const [busy, setBusy] = useState<'md' | 'pdf' | 'tex' | 'docx' | null>(null)
 
   /** Switching print style resets the citation selects to that style's own default — still freely overridable afterward, same as picking either of them by hand always was. */
   function handlePrintModeChange(mode: PrintMode) {
@@ -431,6 +431,30 @@ export function ExportDialog({ essay, nodeMap, doc, onClose }: { essay: Essay; n
     }
   }
 
+  async function exportDocx() {
+    setBusy('docx')
+    try {
+      // Lazily imported — `docx` itself, the equation rasterizer, and its
+      // self-contained KaTeX font data (see `docxMathFonts.ts`'s own doc
+      // comment on that one's ~400KB of embedded base64) are real weight
+      // nobody should pay for just opening this dialog if they never
+      // click this particular button.
+      const { essayToDocxBlob } = await import('../../lib/docxExport')
+      const sources = new Map((await listSources()).map((s) => [s.id, s]))
+      // Same "no author name configured, no attribution at all" gate
+      // `exportPdf`/`exportLatex` both already use — unlike `exportLatex`,
+      // `date` is `essay.date`'s own *raw* stored value, not pre-formatted
+      // through `attributionDateText`: `essayToDocxBlob` reuses
+      // `addAuthorAttribution` under the hood, which calls that itself.
+      const authorName = getAuthorName()
+      const author = authorName ? { name: authorName, affiliation: includeAffiliation ? getAuthorAffiliation() : undefined, date: essay.date, venue: essay.venue, authorNote: essay.authorNote } : undefined
+      const blob = await essayToDocxBlob(essay, nodeMap, doc, sources, { bibliographyStyle, includeUrlWhenDoi, author })
+      downloadBlob(blob, `${filenameFor(essay.title)}.docx`)
+    } finally {
+      setBusy(null)
+    }
+  }
+
   return (
     <Modal onClose={onClose}>
       <h2>Export “{essay.title}”</h2>
@@ -535,6 +559,21 @@ export function ExportDialog({ essay, nodeMap, doc, onClose }: { essay: Essay; n
           </div>
           <button className="btn btn-primary" disabled={!!busy} onClick={exportLatex}>
             {busy === 'tex' ? 'Zipping…' : 'Download .zip'}
+          </button>
+        </div>
+
+        <div className="export-option">
+          <div className="export-option-body">
+            <div className="export-option-title">Word document (.docx)</div>
+            <p className="muted">
+              Formatted as closely as a plain .docx can get to the Manuscript print style — Times New Roman, 12pt text/10pt footnotes, double-spaced, 1in margins — so the page count roughly matches a
+              real printed manuscript. Citations are real Word footnotes in author-year form, with a References list in whichever bibliography style is selected above; equations are embedded as
+              images (KaTeX's own rendering, not Word's native equation editor, so they look right but aren't editable in Word). Your name, institutional affiliation, date, and acknowledgements chip
+              carry over the same way they do for the other formats, if set.
+            </p>
+          </div>
+          <button className="btn btn-primary" disabled={!!busy} onClick={exportDocx}>
+            {busy === 'docx' ? 'Preparing…' : 'Download .docx'}
           </button>
         </div>
       </div>

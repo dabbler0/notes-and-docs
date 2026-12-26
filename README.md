@@ -1541,6 +1541,54 @@ versioned snapshot:
   plain `article` conventionally takes `\author{Name\thanks{...}}`:
   confirmed directly, `amsart` rejects that nesting outright with a fatal
   class-level error.
+- **Word document (`.docx`)** (`lib/docxExport.ts`) — formatted as closely
+  as a plain `.docx` can get to "Manuscript" print mode: same Times New
+  Roman 12pt body/10pt footnotes, double-spaced, 1in margins as that
+  mode's own CSS (not whatever `citationStyle`/`citationPlacement` the
+  dialog's shared selects currently hold for the *other* formats —
+  manuscript's own footnote-placed, author-year citations specifically,
+  the same way LaTeX export hard-codes manuscript's own abstract/heading
+  treatment rather than following per-format settings). Deliberately
+  reuses `exportPdf`'s own exact HTML-building pipeline
+  (`pmEssayToMarkdown`/`essayToMarkdown` → `markdownToHtml` →
+  `addPrintChrome` → `moveFootnoteCitationsPastPeriod` →
+  `ensureCitationSpacing` → `addAuthorAttribution` → `pmReferencesHtml`/
+  `referencesHtml`) rather than walking the essay's own document model a
+  third time, so this module's own job is one well-scoped DOM walk (that
+  HTML into `docx` library calls) instead of a fourth "what does the
+  document actually say" implementation to keep in sync with the other
+  three. A citation becomes a real Word footnote
+  (`FootnoteReferenceRun`), not a numbered endnote list; author name,
+  institutional affiliation, date, and the acknowledgements chip
+  (`Essay.authorNote`) carry over the same way they do for the PDF path,
+  through the same `addAuthorAttribution` call.
+
+  Equations are embedded as images, not converted to Word's native OMML
+  format (no accessible, trustworthy LaTeX-to-OMML converter exists to
+  lean on) — `docxMath.ts` rebuilds each already-rendered KaTeX equation
+  as a *plain* SVG (`<text>`/`<rect>`/`<path>`, positioned and styled from
+  `getComputedStyle()`/`getClientRects()` on a live-mounted copy; KaTeX's
+  own already-real nested `<svg>`s, for radicals and a few other symbols,
+  copied straight through) rather than the more obvious `foreignObject`
+  wrapping — confirmed directly, a `foreignObject` SVG can't be
+  rasterized at all (`SecurityError: Tainted canvases may not be
+  exported` — the Canvas spec marks it unconditionally unsafe) *and*
+  doesn't even render embedded directly either (LibreOffice shows it as a
+  blank box; vanishingly few embedded SVG renderers implement
+  `foreignObject`, and there's no reason to expect Word's does where
+  LibreOffice's doesn't) — while a plain SVG, including one using a
+  custom embedded `@font-face` (`docxMathFonts.ts`'s own self-contained
+  copy of KaTeX's stylesheet, fonts inlined as base64 so the isolated
+  rendering context an embedded image gets never needs to fetch
+  anything), was confirmed directly to render correctly. Not pixel-exact
+  (a `<text>` element's own baseline is approximated from its bounding
+  box, not read from real font metrics) but correct enough to read for
+  the ordinary equations this is actually for. `docx`/`docxMath.ts`/
+  `docxMathFonts.ts` (the last one alone is ~400KB, almost entirely
+  KaTeX's own embedded font files) are all dynamically `import()`ed from
+  `ExportDialog.tsx`'s own click handler, so nobody pays for any of that
+  weight by opening the export dialog, only by actually clicking "Download
+  .docx".
 
 **Making a new version.** Clicking a section's version pill (`vN`) is a
 single explicit action, not a dialog: it freezes the current text into a

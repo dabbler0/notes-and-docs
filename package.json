@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "diff": "^9.0.0",
+    "docx": "^9.21.0",
     "dompurify": "^3.4.15",
     "firebase": "^12.18.0",
     "idb-keyval": "^6.3.0",

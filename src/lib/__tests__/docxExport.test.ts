@@ -1,0 +1,164 @@
+import { describe, expect, it } from 'vitest'
+import JSZip from 'jszip'
+import { essayToDocxBlob } from '../docxExport'
+import { essayDocFromJSON } from '../pmSchema'
+import type { Source } from '../../models/types'
+
+/**
+ * Covers everything in `docxExport.ts` that doesn't touch an equation —
+ * `docxMath.ts`'s own rasterization needs a real browser's `document.fonts`/
+ * `<canvas>`/`Image`, none of which jsdom meaningfully implements for actual
+ * pixel rendering, so that side of this feature is verified live instead
+ * (see the commit introducing it): built a real essay with inline and
+ * display equations, exported it, converted the result with LibreOffice,
+ * and confirmed the equations render with correct KaTeX glyphs. Everything
+ * here — headings, citations-as-footnotes, the References list,
+ * formatting, lists, tables — needs nothing equation-specific, so it's
+ * exercised directly instead.
+ */
+
+function makeSource(overrides: Partial<Source> & { id: string }): Source {
+  return {
+    bibtex: { type: 'article', key: 'x', fields: {} },
+    comment: '',
+    pageHtml: [],
+    pageCount: 0,
+    contentBytes: 0,
+    createdAt: 0,
+    updatedAt: 0,
+    ...overrides,
+  }
+}
+
+/** Unzips the `.docx` (a real zip archive) and returns its main document part's own XML, for asserting on. */
+async function documentXml(blob: Blob): Promise<string> {
+  const zip = await JSZip.loadAsync(await blob.arrayBuffer())
+  return zip.file('word/document.xml')!.async('string')
+}
+
+async function footnotesXml(blob: Blob): Promise<string> {
+  const zip = await JSZip.loadAsync(await blob.arrayBuffer())
+  return (await zip.file('word/footnotes.xml')?.async('string')) ?? ''
+}
+
+describe('essayToDocxBlob', () => {
+  it('renders headings, a citation as a real footnote, and a References entry', async () => {
+    const s1 = makeSource({ id: 's1', bibtex: { type: 'article', key: 'smith2020', fields: { title: 'A Study of Things', author: 'Smith, Jane', year: '2020', journal: 'Journal of Testing' } } })
+    const doc = essayDocFromJSON({
+      type: 'doc',
+      content: [
+        {
+          type: 'section',
+          attrs: { id: 'root' },
+          content: [
+            { type: 'section_title', content: [{ type: 'text', text: 'My Essay' }] },
+            {
+              type: 'section',
+              attrs: { id: 'intro' },
+              content: [
+                { type: 'section_title', content: [{ type: 'text', text: 'Introduction' }] },
+                { type: 'paragraph', content: [{ type: 'text', text: 'A claim' }, { type: 'citation', attrs: { sourceId: 's1', note: 'p. 5' } }, { type: 'text', text: '.' }] },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+    const sources = new Map([['s1', s1]])
+    const blob = await essayToDocxBlob({ id: 'e1', title: 'My Essay', rootNodeId: 'root', createdAt: 0, updatedAt: 0 }, undefined, doc, sources, { bibliographyStyle: 'chicago', includeUrlWhenDoi: true })
+
+    const xml = await documentXml(blob)
+    expect(xml).toContain('My Essay')
+    expect(xml).toContain('1 Introduction')
+    expect(xml).toContain('footnoteReference')
+    expect(xml).toContain('References')
+
+    const footnotes = await footnotesXml(blob)
+    expect(footnotes).toContain('Smith')
+    expect(footnotes).toContain('p. 5')
+  })
+
+  it('renders bold, italic, a blockquote, a list, and a table', async () => {
+    const doc = essayDocFromJSON({
+      type: 'doc',
+      content: [
+        {
+          type: 'section',
+          attrs: { id: 'root' },
+          content: [
+            { type: 'section_title', content: [{ type: 'text', text: 'Formatting' }] },
+            { type: 'paragraph', content: [{ type: 'text', text: 'bold', marks: [{ type: 'strong' }] }, { type: 'text', text: ' and ' }, { type: 'text', text: 'italic', marks: [{ type: 'em' }] }] },
+            { type: 'blockquote', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'A quoted passage.' }] }] },
+            { type: 'bullet_list', content: [{ type: 'list_item', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Item one' }] }] }] },
+            {
+              type: 'table',
+              content: [
+                { type: 'table_row', content: [{ type: 'table_cell', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Header' }] }] }] },
+                { type: 'table_row', content: [{ type: 'table_cell', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Cell text' }] }] }] },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+    const blob = await essayToDocxBlob({ id: 'e1', title: 'Formatting', rootNodeId: 'root', createdAt: 0, updatedAt: 0 }, undefined, doc, new Map(), { bibliographyStyle: 'chicago', includeUrlWhenDoi: true })
+    const xml = await documentXml(blob)
+    expect(xml).toMatch(/<w:b\/>.*bold/)
+    expect(xml).toMatch(/<w:i\/>.*italic/)
+    expect(xml).toContain('A quoted passage.')
+    expect(xml).toContain('<w:t xml:space="preserve">\u2022 </w:t>')
+    expect(xml).toContain('Item one')
+    expect(xml).toContain('Cell text')
+    expect(xml).toContain('<w:tbl>')
+    // The table's header row (first row, always — see markdownToHtml's own
+    // doc comment on why) is bold; the plain body row right after it isn't.
+    expect(xml).toMatch(/<w:b\/><w:bCs\/><\/w:rPr><w:t xml:space="preserve">Header/)
+    expect(xml).not.toMatch(/<w:rPr><w:b\/><w:bCs\/><\/w:rPr><w:t xml:space="preserve">Cell text/)
+  })
+
+  it('renders a real essay footnote (not a citation) with its own content', async () => {
+    const doc = essayDocFromJSON({
+      type: 'doc',
+      content: [
+        {
+          type: 'section',
+          attrs: { id: 'root' },
+          content: [
+            { type: 'section_title', content: [{ type: 'text', text: 'Essay' }] },
+            { type: 'paragraph', content: [{ type: 'text', text: 'A claim' }, { type: 'footnote', content: [{ type: 'text', text: 'An aside.' }] }, { type: 'text', text: '.' }] },
+          ],
+        },
+      ],
+    })
+    const blob = await essayToDocxBlob({ id: 'e1', title: 'Essay', rootNodeId: 'root', createdAt: 0, updatedAt: 0 }, undefined, doc, new Map(), { bibliographyStyle: 'chicago', includeUrlWhenDoi: true })
+    const footnotes = await footnotesXml(blob)
+    expect(footnotes).toContain('An aside.')
+  })
+
+  it('carries over author name, institution, date, and the acknowledgements chip when given', async () => {
+    const doc = essayDocFromJSON({
+      type: 'doc',
+      content: [{ type: 'section', attrs: { id: 'root' }, content: [{ type: 'section_title', content: [{ type: 'text', text: 'Essay' }] }, { type: 'paragraph', content: [{ type: 'text', text: 'Body.' }] }] }],
+    })
+    const blob = await essayToDocxBlob({ id: 'e1', title: 'Essay', rootNodeId: 'root', createdAt: 0, updatedAt: 0 }, undefined, doc, new Map(), {
+      bibliographyStyle: 'chicago',
+      includeUrlWhenDoi: true,
+      author: { name: 'Jane Q. Author', affiliation: 'Acme University', authorNote: 'Thanks to my advisor.' },
+    })
+    const xml = await documentXml(blob)
+    expect(xml).toContain('Jane Q. Author')
+    expect(xml).toContain('Acme University')
+    const footnotes = await footnotesXml(blob)
+    expect(footnotes).toContain('Thanks to my advisor.')
+  })
+
+  it('omits author/institution/date entirely when no author name is given', async () => {
+    const doc = essayDocFromJSON({
+      type: 'doc',
+      content: [{ type: 'section', attrs: { id: 'root' }, content: [{ type: 'section_title', content: [{ type: 'text', text: 'Essay' }] }, { type: 'paragraph', content: [{ type: 'text', text: 'Body.' }] }] }],
+    })
+    const blob = await essayToDocxBlob({ id: 'e1', title: 'Essay', rootNodeId: 'root', createdAt: 0, updatedAt: 0 }, undefined, doc, new Map(), { bibliographyStyle: 'chicago', includeUrlWhenDoi: true })
+    const xml = await documentXml(blob)
+    expect(xml).not.toContain('print-author')
+  })
+})
