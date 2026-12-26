@@ -150,6 +150,22 @@ interface WalkCtx {
   equationFontSizePx: number
   /** Bumped once per top-level list, so two separate `<ul>`/`<ol>`s elsewhere in the document don't look like one continuous list (not that numbering visibly depends on this — see `convertList`'s own doc comment — just kept for a future real Word-numbering implementation to have an obvious place to hang per-list state off of). */
   listCounter: { next: number }
+  /**
+   * Direct (inline) font/size to stamp on every `TextRun` built while this
+   * context is active, instead of leaving them to inherit a named style.
+   * Only `children2` (footnote content) sets this today. It exists because
+   * a real footnote's own paragraphs/runs, as `docx`/real Word write them,
+   * carry no explicit `w:pStyle`/`w:rStyle` reference at all — relying
+   * entirely on a reader resolving unstyled content inside `footnotes.xml`
+   * against the "FootnoteText"/"FootnoteTextChar" style *implicitly*, a
+   * real but easy-to-miss OOXML convention (spec'd for the footnotes/
+   * endnotes parts specifically, unlike the document body's own implicit
+   * "Normal"). Word and LibreOffice both honor it; Google Docs' own
+   * importer is not confirmed to — direct run-level formatting sidesteps
+   * the question entirely rather than betting the footnote's own font
+   * size/line-spacing on any particular importer's style resolution.
+   */
+  textRunDefaults?: { font: string; size: number }
 }
 
 const PT_TO_PX = 96 / 72
@@ -181,7 +197,14 @@ async function convertInline(node: Node, marks: InlineMarks, ctx: WalkCtx): Prom
   if (node.nodeType === Node.TEXT_NODE) {
     const text = node.textContent ?? ''
     if (!text) return []
-    const run: IRunOptions = { text, bold: marks.bold, italics: marks.italics, underline: marks.underline ? {} : undefined }
+    const run: IRunOptions = {
+      text,
+      bold: marks.bold,
+      italics: marks.italics,
+      underline: marks.underline ? {} : undefined,
+      font: ctx.textRunDefaults?.font,
+      size: ctx.textRunDefaults?.size,
+    }
     return [new TextRun(run)]
   }
   if (node.nodeType !== Node.ELEMENT_NODE) return []
@@ -195,19 +218,36 @@ async function convertInline(node: Node, marks: InlineMarks, ctx: WalkCtx): Prom
   if (tag === 'strong' || tag === 'b') return children({ ...marks, bold: true })
   if (tag === 'em' || tag === 'i') return children({ ...marks, italics: true })
   if (tag === 'u') return children({ ...marks, underline: true })
-  if (tag === 'br') return [new TextRun({ text: '', break: 1 })]
+  if (tag === 'br') return [new TextRun({ text: '', break: 1, font: ctx.textRunDefaults?.font, size: ctx.textRunDefaults?.size })]
   if (tag === 'a') {
     const href = el.getAttribute('href')
     const inner = await children(marks)
     if (!href) return inner
-    return [new ExternalHyperlink({ link: href, children: inner.length ? inner : [new TextRun(href)] })]
+    return [new ExternalHyperlink({ link: href, children: inner.length ? inner : [new TextRun({ text: href, font: ctx.textRunDefaults?.font, size: ctx.textRunDefaults?.size })] })]
   }
   if (tag === 'sup' && el.classList.contains('print-footnote-ref')) {
     const a = el.querySelector('a[href^="#fn-"]')
     const label = a?.getAttribute('href')?.replace(/^#fn-/, '')
     const li = label ? ctx.footnotesById.get(label) : undefined
-    const footnoteChildren: ParagraphChild[] = li ? await children2(li, ctx) : [new TextRun('?')]
-    return [new FootnoteReferenceRun({ children: [new Paragraph({ children: footnoteChildren.length ? footnoteChildren : [new TextRun('')] })] })]
+    const footnoteRunDefaults = { font: MANUSCRIPT.font, size: MANUSCRIPT.footnoteSizeHalfPt }
+    const footnoteChildren: ParagraphChild[] = li ? await children2(li, ctx) : [new TextRun({ text: '?', ...footnoteRunDefaults })]
+    return [
+      new FootnoteReferenceRun({
+        children: [
+          new Paragraph({
+            // `style` (an explicit `w:pStyle`/named-style reference) plus
+            // direct `spacing`/per-run `font`/`size` below — belt and
+            // suspenders, since a real footnote's own paragraph/runs
+            // otherwise carry no explicit style reference at all, relying
+            // on an OOXML convention (see `WalkCtx.textRunDefaults`'s own
+            // doc comment) not every reader is confirmed to implement.
+            style: 'FootnoteText',
+            spacing: { line: MANUSCRIPT.footnoteLine, lineRule: 'auto', after: 0 },
+            children: footnoteChildren.length ? footnoteChildren : [new TextRun({ text: '', ...footnoteRunDefaults })],
+          }),
+        ],
+      }),
+    ]
   }
   if ((tag === 'span' && el.classList.contains('katex')) || (tag === 'span' && el.classList.contains('katex-display'))) {
     return [await equationImageRun(el, ctx.equationFontSizePx)]
@@ -221,7 +261,11 @@ async function convertInline(node: Node, marks: InlineMarks, ctx: WalkCtx): Prom
 
 /** A footnote's own `<li>` content is always plain inline markup (see `markdownToHtml`'s own footnote-definition handling: `<li id="fn-${label}">${inlineMarkdownToHtml(...)}</li>`, never block-level tags) — walked directly into one footnote paragraph's worth of runs, at the smaller footnote font-size context. */
 async function children2(li: Element, ctx: WalkCtx): Promise<ParagraphChild[]> {
-  const footnoteCtx: WalkCtx = { ...ctx, equationFontSizePx: halfPtToPx(MANUSCRIPT.footnoteSizeHalfPt) }
+  const footnoteCtx: WalkCtx = {
+    ...ctx,
+    equationFontSizePx: halfPtToPx(MANUSCRIPT.footnoteSizeHalfPt),
+    textRunDefaults: { font: MANUSCRIPT.font, size: MANUSCRIPT.footnoteSizeHalfPt },
+  }
   const out: ParagraphChild[] = []
   for (const child of Array.from(li.childNodes)) out.push(...(await convertInline(child, {}, footnoteCtx)))
   return out

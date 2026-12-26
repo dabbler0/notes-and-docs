@@ -200,6 +200,20 @@ describe('essayToDocxBlob', () => {
     expect(styles).toMatch(/w:styleId="FootnoteText"[^>]*>.*?<w:spacing w:after="0" w:line="240" w:lineRule="auto"\/>/)
     expect(styles).toMatch(/w:styleId="FootnoteText"[^>]*>.*?<w:sz w:val="20"\/>/)
     expect(styles).toMatch(/w:styleId="FootnoteTextChar"[^>]*>.*?<w:sz w:val="20"\/>/)
+
+    // ...but real footnote content isn't left to depend on a reader
+    // resolving that named style at all (implicitly or otherwise) — each
+    // footnote's own paragraph/run carries the same formatting directly,
+    // for an importer (Google Docs' own .docx import is not confirmed to
+    // honor the implicit per-part footnote-style convention real Word and
+    // LibreOffice do) that doesn't fully resolve it.
+    const footnoteParagraphs = footnotes.match(/<w:footnote w:id="\d+">.*?<\/w:footnote>/gs) ?? []
+    expect(footnoteParagraphs).toHaveLength(3)
+    for (const p of footnoteParagraphs) {
+      expect(p).toContain('<w:pStyle w:val="FootnoteText"/>')
+      expect(p).toContain('<w:spacing w:after="0" w:line="240" w:lineRule="auto"/>')
+      expect(p).toMatch(/<w:rFonts w:ascii="Times New Roman"[^/]*\/><w:sz w:val="20"\/>/)
+    }
   })
 
   it('keeps the References list single-spaced', async () => {
