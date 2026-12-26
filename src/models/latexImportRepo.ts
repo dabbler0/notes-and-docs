@@ -100,7 +100,17 @@ export async function importLatexProject(zipFile: Blob): Promise<LatexImportSumm
   const sourcesById = new Map<string, Source>([...sourceByKey.values()].map((s) => [s.id, s]))
   const migrated = migrateEssay({ title: parsed.title, rootNodeId: parsed.root.id }, flatNodes, sourcesById)
 
-  const essay: Essay = { id: essayId, title: parsed.title, rootNodeId: parsed.root.id, doc: migrated.doc, comments: migrated.comments, createdAt: now, updatedAt: now }
+  const essay: Essay = {
+    id: essayId,
+    title: parsed.title,
+    rootNodeId: parsed.root.id,
+    doc: migrated.doc,
+    comments: migrated.comments,
+    createdAt: now,
+    updatedAt: now,
+    date: parsed.date,
+    authorNote: parsed.authorNote,
+  }
   await backend.docs.put<Essay>('essays', essay)
 
   return {

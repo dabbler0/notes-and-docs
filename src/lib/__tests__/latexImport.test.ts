@@ -286,4 +286,47 @@ Conclusion text.
     const result = parseLatexDocument(tex, empty, 'fallback')
     expect(result.root.html).toContain('important')
   })
+
+  it('imports \\date{} as an ISO date when it parses as a real calendar date', () => {
+    const tex = '\\date{January 5, 2026}\n\\begin{document}\nx\n\\end{document}'
+    const result = parseLatexDocument(tex, empty, 'fallback')
+    expect(result.date).toBe('2026-01-05')
+  })
+
+  it('leaves the date unset for \\date{\\today} or no \\date{} at all', () => {
+    const withToday = parseLatexDocument('\\date{\\today}\n\\begin{document}\nx\n\\end{document}', empty, 'fallback')
+    expect(withToday.date).toBeUndefined()
+    const withoutDate = parseLatexDocument('\\begin{document}\nx\n\\end{document}', empty, 'fallback')
+    expect(withoutDate.date).toBeUndefined()
+  })
+
+  it('imports \\thanks{} as the author note, whether standalone or nested inside \\author{}', () => {
+    const standalone = parseLatexDocument('\\thanks{Thanks to the reviewers.}\n\\begin{document}\nx\n\\end{document}', empty, 'fallback')
+    expect(standalone.authorNote).toBe('Thanks to the reviewers.')
+    const nested = parseLatexDocument('\\author{Jane Smith\\thanks{Supported by a grant.}}\n\\begin{document}\nx\n\\end{document}', empty, 'fallback')
+    expect(nested.authorNote).toBe('Supported by a grant.')
+  })
+
+  it('leaves the author note unset when there is no \\thanks{} at all', () => {
+    const result = parseLatexDocument('\\begin{document}\nx\n\\end{document}', empty, 'fallback')
+    expect(result.authorNote).toBeUndefined()
+  })
+
+  it('imports a \\cite[note]{key}/\\footcite[note]{key} optional argument into the citation\'s note field', () => {
+    const smith = makeSource('s1', 'smith2020', { author: 'John Smith', year: '2020', title: 'A Study' })
+    const byKey = new Map([['smith2020', smith]])
+    const tex = '\\begin{document}\nAs shown by \\cite[p. 5]{smith2020} and \\footcite[see p. 12]{smith2020}, this holds.\n\\end{document}'
+    const result = parseLatexDocument(tex, byKey, 'fallback')
+    expect(result.root.html).toContain('data-note="p. 5"')
+    expect(result.root.html).toContain('data-note="see p. 12"')
+  })
+
+  it('still resolves \\cite{key} with no optional argument, unaffected by note-capturing', () => {
+    const smith = makeSource('s1', 'smith2020', { author: 'John Smith', year: '2020', title: 'A Study' })
+    const byKey = new Map([['smith2020', smith]])
+    const tex = '\\begin{document}\nAs shown by \\cite{smith2020}, this holds.\n\\end{document}'
+    const result = parseLatexDocument(tex, byKey, 'fallback')
+    expect(result.root.html).toContain('data-source-id="s1"')
+    expect(result.root.html).not.toContain('data-note')
+  })
 })

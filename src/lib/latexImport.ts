@@ -34,6 +34,10 @@ export interface ParsedLatexNode {
 
 export interface LatexParseResult {
   title: string
+  /** From a `\date{...}` command anywhere in the source (commonly the preamble) — only ever set when its content parses as a genuine calendar date (see `parseDateToIso`); `\date{\today}` or free-form text like "Draft" is left unset, same as no `\date` at all. */
+  date?: string
+  /** From a `\thanks{...}` command anywhere in the source — found whether it sits on its own (as this app's own LaTeX export writes it) or nested inside `\author{...}` (the more common hand-written convention), since this is just a substring scan, not a parse of `\author{}` itself. */
+  authorNote?: string
   root: ParsedLatexNode
   stats: { footnotesConverted: number; footnotesKept: number }
   warnings: string[]
@@ -95,7 +99,7 @@ function findMatchingBrace(text: string, openIndex: number): number {
   return -1
 }
 
-/** Reads a `{...}` argument starting at/after `fromIndex`, skipping whitespace and one optional `[...]` argument first (e.g. `\section[short]{Long title}`). Returns null if there's no brace argument to find. */
+/** Reads a `{...}` argument starting at/after `fromIndex`, skipping whitespace and one optional `[...]` argument first (e.g. `\section[short]{Long title}`) — its content is discarded, not returned; see `readCiteArgs` for the one caller that needs it. Returns null if there's no brace argument to find. */
 function readBraceArg(text: string, fromIndex: number): { arg: string; end: number } | null {
   let i = fromIndex
   const skipWs = () => {
@@ -111,6 +115,34 @@ function readBraceArg(text: string, fromIndex: number): { arg: string; end: numb
   const end = findMatchingBrace(text, i)
   if (end === -1) return null
   return { arg: text.slice(i + 1, end), end: end + 1 }
+}
+
+/**
+ * Like `readBraceArg`, but for a citation command specifically: also
+ * captures the optional `[...]` argument's own text as `note` instead of
+ * discarding it — the natbib/biblatex "page or other note" convention
+ * (`\cite[p. 5]{key}`). A `\cite[pre][post]{key}` two-optional-argument
+ * form only ever has its first bracket read here (as `note`), which isn't
+ * quite the right postnote in that specific case but still degrades to a
+ * real, just slightly-off, string rather than nothing.
+ */
+function readCiteArgs(text: string, fromIndex: number): { note: string | undefined; keys: string; end: number } | null {
+  let i = fromIndex
+  const skipWs = () => {
+    while (i < text.length && /\s/.test(text[i])) i++
+  }
+  skipWs()
+  let note: string | undefined
+  if (text[i] === '[') {
+    const close = text.indexOf(']', i)
+    if (close !== -1) {
+      note = text.slice(i + 1, close).trim() || undefined
+      i = close + 1
+    }
+  }
+  const arg = readBraceArg(text, i)
+  if (!arg) return null
+  return { note, keys: arg.arg, end: arg.end }
 }
 
 /** Finds `\begin{name}...\end{name}` (first occurrence, not nesting the same name) and returns its inner content plus the index just past `\end{name}`. */
@@ -386,24 +418,24 @@ function convertInline(text: string, ctx: ConvertCtx): string {
         continue
       }
       if (CITE_COMMANDS.has(cmd)) {
-        const arg = readBraceArg(text, afterCmd)
-        if (!arg) {
+        const parsed = readCiteArgs(text, afterCmd)
+        if (!parsed) {
           i = afterCmd
           continue
         }
-        const keys = arg.arg.split(',').map((k) => k.trim()).filter(Boolean)
+        const keys = parsed.keys.split(',').map((k) => k.trim()).filter(Boolean)
         const chips: string[] = []
         for (const key of keys) {
           const source = ctx.sourceByKey.get(key)
           if (source) {
-            chips.push(citationHtml(source))
+            chips.push(citationHtml(source, { note: parsed.note }))
           } else {
             chips.push(escapeHtml(`[${key}]`))
             ctx.warnings.push(`Citation key "${key}" (from \\${cmd}) wasn't found in any attached .bib file.`)
           }
         }
         out += chips.join(' ') + '&nbsp;'
-        i = arg.end
+        i = parsed.end
         continue
       }
       const WRAP: Record<string, string> = { textbf: 'b', bf: 'b', textit: 'i', it: 'i', emph: 'i', underline: 'u', texttt: 'code' }
@@ -477,6 +509,28 @@ function convertInline(text: string, ctx: ConvertCtx): string {
     i = j
   }
   return out
+}
+
+/**
+ * Best-effort "YYYY-MM-DD" from a `\date{...}` argument's own plain text.
+ * Real papers write this as prose ("January 5, 2026"), a bare ISO date, or
+ * `\today` (not a specific date at all, and already reduced to an empty
+ * string by the time this runs, since `\today` has no brace argument for
+ * `convertInline` to keep). Only ever returns a value when the text parses
+ * as a genuine calendar date — deliberately narrow (`Date`'s own parser is
+ * reliable for an unambiguous month-name date but not for pure numeric
+ * formats, which it reads inconsistently across engines) rather than
+ * guessing at a date that might be wrong.
+ */
+function parseDateToIso(text: string): string | undefined {
+  const trimmed = text.trim()
+  if (!trimmed) return undefined
+  const parsed = new Date(trimmed)
+  if (Number.isNaN(parsed.getTime())) return undefined
+  const year = parsed.getFullYear()
+  const month = String(parsed.getMonth() + 1).padStart(2, '0')
+  const day = String(parsed.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
 }
 
 function stripHtml(html: string): string {
@@ -597,6 +651,25 @@ export function parseLatexDocument(texSource: string, sourceByKey: Map<string, S
     }
   }
 
+  let date: string | undefined
+  const dateCmd = /\\date\s*[{[]/.exec(noComments)
+  if (dateCmd) {
+    const cmdEnd = dateCmd.index + '\\date'.length
+    const arg = readBraceArg(noComments, cmdEnd)
+    if (arg) date = parseDateToIso(stripHtml(convertInline(arg.arg, sharedCtx)))
+  }
+
+  let authorNote: string | undefined
+  const thanksCmd = /\\thanks\s*\{/.exec(noComments)
+  if (thanksCmd) {
+    const cmdEnd = thanksCmd.index + '\\thanks'.length
+    const arg = readBraceArg(noComments, cmdEnd)
+    if (arg) {
+      const plain = stripHtml(convertInline(arg.arg, sharedCtx)).trim()
+      if (plain) authorNote = plain
+    }
+  }
+
   const docEnv = findEnvironment(noComments, 'document')
   let body = docEnv ? docEnv.inner : noComments
 
@@ -650,5 +723,5 @@ export function parseLatexDocument(texSource: string, sourceByKey: Map<string, S
   }
   embedMarkers(root)
 
-  return { title, root, stats, warnings }
+  return { title, date, authorNote, root, stats, warnings }
 }
