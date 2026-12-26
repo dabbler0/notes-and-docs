@@ -41,6 +41,11 @@ async function footnotesXml(blob: Blob): Promise<string> {
   return (await zip.file('word/footnotes.xml')?.async('string')) ?? ''
 }
 
+async function stylesXml(blob: Blob): Promise<string> {
+  const zip = await JSZip.loadAsync(await blob.arrayBuffer())
+  return zip.file('word/styles.xml')!.async('string')
+}
+
 describe('essayToDocxBlob', () => {
   it('renders headings, a citation as a real footnote, and a References entry', async () => {
     const s1 = makeSource({ id: 's1', bibtex: { type: 'article', key: 'smith2020', fields: { title: 'A Study of Things', author: 'Smith, Jane', year: '2020', journal: 'Journal of Testing' } } })
@@ -160,5 +165,62 @@ describe('essayToDocxBlob', () => {
     const blob = await essayToDocxBlob({ id: 'e1', title: 'Essay', rootNodeId: 'root', createdAt: 0, updatedAt: 0 }, undefined, doc, new Map(), { bibliographyStyle: 'chicago', includeUrlWhenDoi: true })
     const xml = await documentXml(blob)
     expect(xml).not.toContain('print-author')
+  })
+
+  it('renders footnotes (real footnotes, footnote-placed citations, and the "thanks" note alike) at 10pt, single-spaced', async () => {
+    const s1 = makeSource({ id: 's1', bibtex: { type: 'article', key: 'smith2020', fields: { title: 'A Study', author: 'Smith, Jane', year: '2020', journal: 'Journal' } } })
+    const doc = essayDocFromJSON({
+      type: 'doc',
+      content: [
+        {
+          type: 'section',
+          attrs: { id: 'root' },
+          content: [
+            { type: 'section_title', content: [{ type: 'text', text: 'Essay' }] },
+            { type: 'paragraph', content: [{ type: 'text', text: 'A claim' }, { type: 'citation', attrs: { sourceId: 's1' } }, { type: 'text', text: ' and an aside' }, { type: 'footnote', content: [{ type: 'text', text: 'An aside.' }] }, { type: 'text', text: '.' }] },
+          ],
+        },
+      ],
+    })
+    const blob = await essayToDocxBlob({ id: 'e1', title: 'Essay', rootNodeId: 'root', createdAt: 0, updatedAt: 0 }, undefined, doc, new Map([['s1', s1]]), {
+      bibliographyStyle: 'chicago',
+      includeUrlWhenDoi: true,
+      author: { name: 'Jane Q. Author', authorNote: 'Thanks to my advisor.' },
+    })
+    const footnotes = await footnotesXml(blob)
+    expect(footnotes).toContain('Thanks to my advisor.')
+    expect(footnotes).toContain('An aside.')
+    expect(footnotes).toContain('Smith')
+
+    // All three share the one `FootnoteText`/`FootnoteTextChar` style —
+    // asserting on the style definition itself (rather than on each
+    // individual footnote paragraph, which doesn't repeat a style that's
+    // already the document default) covers all three at once.
+    const styles = await stylesXml(blob)
+    expect(styles).toMatch(/w:styleId="FootnoteText"[^>]*>.*?<w:spacing w:after="0" w:line="240" w:lineRule="auto"\/>/)
+    expect(styles).toMatch(/w:styleId="FootnoteText"[^>]*>.*?<w:sz w:val="20"\/>/)
+    expect(styles).toMatch(/w:styleId="FootnoteTextChar"[^>]*>.*?<w:sz w:val="20"\/>/)
+  })
+
+  it('keeps the References list single-spaced', async () => {
+    const s1 = makeSource({ id: 's1', bibtex: { type: 'article', key: 'smith2020', fields: { title: 'A Study', author: 'Smith, Jane', year: '2020', journal: 'Journal' } } })
+    const doc = essayDocFromJSON({
+      type: 'doc',
+      content: [
+        {
+          type: 'section',
+          attrs: { id: 'root' },
+          content: [
+            { type: 'section_title', content: [{ type: 'text', text: 'Essay' }] },
+            { type: 'paragraph', content: [{ type: 'text', text: 'A claim' }, { type: 'citation', attrs: { sourceId: 's1' } }, { type: 'text', text: '.' }] },
+          ],
+        },
+      ],
+    })
+    const blob = await essayToDocxBlob({ id: 'e1', title: 'Essay', rootNodeId: 'root', createdAt: 0, updatedAt: 0 }, undefined, doc, new Map([['s1', s1]]), { bibliographyStyle: 'chicago', includeUrlWhenDoi: true })
+    const xml = await documentXml(blob)
+    const referencesIdx = xml.indexOf('References')
+    const referenceEntry = xml.slice(referencesIdx, xml.indexOf('Smith', referencesIdx) + 200)
+    expect(referenceEntry).toContain('<w:spacing w:line="240"/>')
   })
 })

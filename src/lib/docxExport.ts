@@ -69,13 +69,13 @@ import { rasterizeKatexHtml } from './docxMath'
 import type { Node as PMNode } from 'prosemirror-model'
 import type { Essay, EssayNode, Source } from '../models/types'
 
-/** Manuscript mode's own typography, as plain numbers `docx` wants them in — half-points for font sizes (Word's own unit for `w:sz`), twentieths-of-a-point ("twips") for line spacing (`240` is single spacing). Kept as one small, named block specifically because "the total page number should approximately match" lives or dies on these exact two font sizes and this exact line-spacing ratio, the same values `ExportDialog.tsx`'s own manuscript CSS uses (`body{line-height:2}`, default 16px/12pt body text, `.pagedjs-footnote{font-size:0.85em; line-height:1.4}`) — not a close guess at "a manuscript-ish look". */
+/** Manuscript mode's own typography, as plain numbers `docx` wants them in — half-points for font sizes (Word's own unit for `w:sz`), twentieths-of-a-point ("twips") for line spacing (`240` is single spacing). Kept as one small, named block specifically because "the total page number should approximately match" lives or dies on the body size/line-spacing numbers, the same values `ExportDialog.tsx`'s own manuscript CSS uses (`body{line-height:2}`, default 16px/12pt body text) — not a close guess at "a manuscript-ish look". Footnotes deliberately diverge from the PDF path's own `.pagedjs-footnote{font-size:0.85em; line-height:1.4}` on *line-height* specifically (10pt stays 10pt either way) — a real Word footnote area reads as single-spaced, and 1.4x looked wrong sitting right under Word's own single-line footnote separator. */
 const MANUSCRIPT = {
   font: 'Times New Roman',
   bodySizeHalfPt: 24, // 12pt
-  footnoteSizeHalfPt: 20, // 12pt * 0.85, rounded — matches the PDF path's own `.pagedjs-footnote{font-size:0.85em}`
+  footnoteSizeHalfPt: 20, // 10pt — real footnotes, footnote-placed citations, and the "thanks" author note (all rendered as real Word footnotes, so all three share this one style)
   bodyLine: 480, // double-spaced (240 = single)
-  footnoteLine: 336, // 240 * 1.4, matching `.pagedjs-footnote{line-height:1.4}` — footnotes aren't double-spaced even in a double-spaced manuscript
+  footnoteLine: 240, // single-spaced, same reasoning as the References list below — a double- (or even 1.4x-) spaced footnote area looks wrong next to Word's own single-line footnote separator
   smallSizeHalfPt: 22, // 12pt * 0.92, rounded — the abstract/venue/date lines' own smaller size (`.print-abstract/.print-venue/.print-date{font-size:0.92em}`)
 }
 
