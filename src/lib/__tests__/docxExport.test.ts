@@ -223,4 +223,53 @@ describe('essayToDocxBlob', () => {
     const referenceEntry = xml.slice(referencesIdx, xml.indexOf('Smith', referencesIdx) + 200)
     expect(referenceEntry).toContain('<w:spacing w:line="240"/>')
   })
+
+  it('never renders ol.print-footnotes as a second, visible numbered list in the body (it only becomes real Word footnotes)', async () => {
+    const s1 = makeSource({ id: 's1', bibtex: { type: 'article', key: 'smith2020', fields: { title: 'A Study', author: 'Smith, Jane', year: '2020', journal: 'Journal' } } })
+    const doc = essayDocFromJSON({
+      type: 'doc',
+      content: [
+        {
+          type: 'section',
+          attrs: { id: 'root' },
+          content: [
+            { type: 'section_title', content: [{ type: 'text', text: 'Essay' }] },
+            {
+              type: 'paragraph',
+              content: [
+                { type: 'text', text: 'A claim' },
+                { type: 'citation', attrs: { sourceId: 's1' } },
+                { type: 'text', text: ' and an aside' },
+                { type: 'footnote', content: [{ type: 'text', text: 'A distinctly-worded real footnote body.' }] },
+                { type: 'text', text: '.' },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+    const blob = await essayToDocxBlob({ id: 'e1', title: 'Essay', rootNodeId: 'root', createdAt: 0, updatedAt: 0 }, undefined, doc, new Map([['s1', s1]]), {
+      bibliographyStyle: 'chicago',
+      includeUrlWhenDoi: true,
+      author: { name: 'Jane Doe', authorNote: 'A distinctly-worded thanks note.' },
+    })
+    const xml = await documentXml(blob)
+    const footnotes = await footnotesXml(blob)
+    // Each footnote's own text belongs in footnotes.xml exactly once, never
+    // also as a visible paragraph/list item in document.xml — this is
+    // exactly the bug a misordered `tag === 'ol'` check reintroduces (the
+    // generic list handler catching `ol.print-footnotes` before its own
+    // exclusion gets a chance to).
+    for (const text of ['A distinctly-worded real footnote body.', 'A distinctly-worded thanks note.']) {
+      expect(xml).not.toContain(text)
+      expect(footnotes).toContain(text)
+    }
+    // The body should have exactly three `footnoteReference`s (the
+    // citation, the real footnote, and the "thanks" note) and nothing
+    // resembling the manually-written "N. " list-item prefix `convertList`
+    // uses — the shape `ol.print-footnotes` would render as if the generic
+    // list handler ever catches it again.
+    expect(xml.match(/footnoteReference/g)).toHaveLength(3)
+    expect(xml).not.toMatch(/<w:t xml:space="preserve">1\. <\/w:t>/)
+  })
 })

@@ -312,6 +312,17 @@ async function convertBlocks(body: Element, ctx: WalkCtx): Promise<(Paragraph | 
       out.push(new Paragraph({ children: inline, indent: { left: BLOCKQUOTE_INDENT_TWIPS, right: BLOCKQUOTE_INDENT_TWIPS } }))
       continue
     }
+    // `ol.print-footnotes` must be checked *before* the generic `ul`/`ol`
+    // handling right below — it's an `ol` too, so the generic branch would
+    // otherwise catch it first and render it as a second, real, visible
+    // numbered list (each footnote/citation's own content, a second time)
+    // sitting right in the body, on top of it already correctly becoming a
+    // real Word footnote via `ctx.footnotesById` — exactly what this
+    // function's own doc comment says doesn't happen, and silently didn't
+    // actually hold, in every renderer (not a Google Docs-specific quirk):
+    // confirmed by unzipping a real generated .docx and finding the same
+    // footnote text duplicated in both `document.xml` and `footnotes.xml`.
+    if (tag === 'ol' && el.classList.contains('print-footnotes')) continue
     if (tag === 'ul' || tag === 'ol') {
       ctx.listCounter.next++
       out.push(...(await convertList(el, ctx, 0)))
@@ -331,7 +342,6 @@ async function convertBlocks(body: Element, ctx: WalkCtx): Promise<(Paragraph | 
       }
       continue
     }
-    if (tag === 'ol' && el.classList.contains('print-footnotes')) continue // consumed via ctx.footnotesById only — see this function's own doc comment
     if (tag === 'span' && el.classList.contains('katex-display')) {
       out.push(new Paragraph({ alignment: AlignmentType.CENTER, children: [await equationImageRun(el, halfPtToPx(MANUSCRIPT.bodySizeHalfPt))] }))
       continue
