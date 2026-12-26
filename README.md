@@ -1612,6 +1612,16 @@ rather than being silently dropped.
   leading "Abstract" child if present; `\textbf`/`\textit`/`\emph`/
   `\underline` and a `quote` environment become their normal editor
   equivalents (`<b>`/`<i>`/`<u>`/`<blockquote class="quote">`).
+- **Math**: inline `$...$` becomes a real `math-inline` equation marker,
+  and both `\[...\]` and `$$...$$` (two spellings of the same thing)
+  become a `math-block` one — `findNextBlockExtraction()` pulls a display
+  equation out as its own block the same way `convertBody` already does
+  for a `quote` environment, so it never ends up nested inside a `<p>` it
+  isn't part of. The raw LaTeX source goes straight onto the marker's own
+  `data-latex`, unescaped/unconverted (it's math source, not prose) — the
+  same shape `export.ts`'s own `\documentclass`/PM-doc exporters already
+  round-trip back out, and what `pmMigration.ts` already knows how to
+  read into a real `math_inline`/`math_block` PM node.
 - **Footnotes are the interesting case.** Every `\footnote{...}` is
   checked against the resolved bibliography *first*, through two matchers
   in `matchFootnoteToSource()` (`lib/latexImport.ts`):

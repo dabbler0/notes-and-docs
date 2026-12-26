@@ -168,6 +168,50 @@ Conclusion text.
     expect(result.root.html).toContain('After.')
   })
 
+  it('converts inline math ($...$) into a math-inline marker, with the raw LaTeX source on data-latex', () => {
+    const tex = '\\begin{document}\nEinstein wrote $E = mc^2$, a famous equation.\n\\end{document}'
+    const result = parseLatexDocument(tex, empty, 'fallback')
+    expect(result.root.html).toContain('<span class="math-inline" data-latex="E = mc^2"></span>')
+    expect(result.root.html).toContain('Einstein wrote')
+    expect(result.root.html).toContain('a famous equation.')
+  })
+
+  it('converts a \\[...\\] display equation into its own math-block, not nested inside a <p>', () => {
+    const tex = '\\begin{document}\nBefore.\n\\[\nx^2 + y^2 = z^2\n\\]\nAfter.\n\\end{document}'
+    const result = parseLatexDocument(tex, empty, 'fallback')
+    expect(result.root.html).toContain('<span class="math-block" data-latex="x^2 + y^2 = z^2"></span>')
+    expect(result.root.html).not.toContain('<p><span class="math-block"')
+    expect(result.root.html).toContain('<p>Before.</p>')
+    expect(result.root.html).toContain('<p>After.</p>')
+  })
+
+  it('also treats $$...$$ as a display-math block, the same as \\[...\\]', () => {
+    const tex = '\\begin{document}\nBefore.\n$$\n\\int_0^1 x\\,dx\n$$\nAfter.\n\\end{document}'
+    const result = parseLatexDocument(tex, empty, 'fallback')
+    expect(result.root.html).toContain('<span class="math-block" data-latex="\\int_0^1 x\\,dx"></span>')
+  })
+
+  it('preserves braces/backslashes in math source verbatim, unlike ordinary prose text', () => {
+    const tex = '\\begin{document}\nA fraction: $\\frac{1}{2}$ and a sum $\\sum_{i=1}^{n} i$.\n\\end{document}'
+    const result = parseLatexDocument(tex, empty, 'fallback')
+    expect(result.root.html).toContain('data-latex="\\frac{1}{2}"')
+    expect(result.root.html).toContain('data-latex="\\sum_{i=1}^{n} i"')
+  })
+
+  it('treats a lone, unmatched "$" as a literal dollar sign rather than broken math', () => {
+    const tex = '\\begin{document}\nThis costs $5 today, with no closing dollar sign anywhere.\n\\end{document}'
+    const result = parseLatexDocument(tex, empty, 'fallback')
+    expect(result.root.html).toContain('This costs $5 today')
+    expect(result.root.html).not.toContain('math-inline')
+  })
+
+  it('still unescapes a properly-escaped "\\$" into a literal dollar sign, same as before', () => {
+    const tex = '\\begin{document}\nThis costs \\$5, not real math.\n\\end{document}'
+    const result = parseLatexDocument(tex, empty, 'fallback')
+    expect(result.root.html).toContain('This costs $5, not real math.')
+    expect(result.root.html).not.toContain('math-inline')
+  })
+
   it('resolves \\cite/\\citep/\\citet to a real citation chip when the key is known', () => {
     const smith = makeSource('s1', 'smith2020', { author: 'John Smith', year: '2020', title: 'A Study' })
     const byKey = new Map([['smith2020', smith]])

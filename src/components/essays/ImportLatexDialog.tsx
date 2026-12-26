@@ -28,10 +28,11 @@ export function ImportLatexDialog({ onClose, onImported }: { onClose: () => void
         <>
           <p className="muted">
             Upload a zipped LaTeX project — a .zip containing your .tex file and, optionally, a .bib file. Section/subsection
-            structure becomes the draft's outline; bold, italic, block quotes, and citations carry over. Each{' '}
-            <code>\footnote{'{...}'}</code> is checked against the bibliography first — one that reads like a manually-typed
-            citation (mentions an author and year that match an entry) becomes a real citation automatically, and only falls
-            back to an ordinary footnote when nothing matches closely enough.
+            structure becomes the draft's outline; bold, italic, block quotes, citations, and equations (inline <code>$...$</code>
+            and display <code>\[...\]</code>/<code>$$...$$</code>) carry over. Each <code>\footnote{'{...}'}</code> is checked
+            against the bibliography first — one that reads like a manually-typed citation (mentions an author and year that
+            match an entry) becomes a real citation automatically, and only falls back to an ordinary footnote when nothing
+            matches closely enough.
           </p>
           <div className="field">
             <input

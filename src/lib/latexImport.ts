@@ -19,7 +19,7 @@
  */
 import { citationHtml } from './bibtex'
 import { markerHtml } from './childMarkers'
-import { escapeHtml } from './html'
+import { escapeAttr, escapeHtml } from './html'
 import { id } from './id'
 import type { Footnote, Source } from '../models/types'
 
@@ -438,11 +438,41 @@ function convertInline(text: string, ctx: ConvertCtx): string {
       i++
       continue
     }
-    // Ordinary text: copy through to the next backslash/brace one character
-    // (well, one Unicode-safe run) at a time is wasteful; grab the whole
-    // run instead.
+    if (c === '$') {
+      // Inline math: "$...$" — the editor's own equation marker
+      // (`math-inline`, `pmSchema.ts`), stored exactly the way
+      // `export.ts`'s own `$${latex}$` round-trips it back out: the raw
+      // LaTeX source on `data-latex`, never run through
+      // `unescapeLiteral`/recursed into `convertInline` the way ordinary
+      // prose or a wrapping command's argument is, since it's math source,
+      // not prose. "$$...$$" shouldn't normally reach here at all —
+      // `convertBody` already pulls every one of those out as its own
+      // `math-block`, the same as `\[...\]` (see
+      // `findNextBlockExtraction`) — but a document that nests one inside
+      // something this function handles directly (a footnote's own
+      // argument, say) still degrades sensibly here rather than producing
+      // two empty inline equations.
+      const doubled = text[i + 1] === '$'
+      const delim = doubled ? '$$' : '$'
+      const closeIdx = text.indexOf(delim, i + delim.length)
+      if (closeIdx === -1) {
+        // No matching close anywhere in this run — not real math (a
+        // currency amount typed without escaping, say), just a literal
+        // dollar sign.
+        out += '$'
+        i += 1
+        continue
+      }
+      const latex = text.slice(i + delim.length, closeIdx).trim()
+      out += `<span class="math-inline" data-latex="${escapeAttr(latex)}"></span>`
+      i = closeIdx + delim.length
+      continue
+    }
+    // Ordinary text: copy through to the next backslash/brace/dollar one
+    // character (well, one Unicode-safe run) at a time is wasteful; grab
+    // the whole run instead.
     let j = i
-    while (j < text.length && text[j] !== '\\' && text[j] !== '{' && text[j] !== '}') j++
+    while (j < text.length && text[j] !== '\\' && text[j] !== '{' && text[j] !== '}' && text[j] !== '$') j++
     out += escapeHtml(unescapeLiteral(text.slice(i, j)))
     i = j
   }
@@ -455,17 +485,53 @@ function stripHtml(html: string): string {
   return div.textContent || ''
 }
 
-/** Splits on blank lines into `<p>` blocks, pulling out `quote` environments as their own `<blockquote>` blocks first (so a blank line *inside* one doesn't fragment it). */
+/** One `quote` environment or display-math block (`\[...\]`/`$$...$$`) found in running body text, in document order — the block-level constructs `convertBody` pulls out of the surrounding prose before splitting whatever's left into `<p>` paragraphs, the same way it's always done for `quote` alone. */
+interface BlockExtraction {
+  kind: 'quote' | 'math'
+  start: number
+  end: number
+  inner: string
+}
+
+/** Whichever of a `quote` environment, `\[...\]`, or `$$...$$` starts first in `text` — `\[...\]` and `$$...$$` are just two spellings of the same thing (LaTeX's own display-math environment), so both produce the same `kind: 'math'` extraction. */
+function findNextBlockExtraction(text: string): BlockExtraction | null {
+  const candidates: BlockExtraction[] = []
+  const quoteEnv = findEnvironment(text, 'quote')
+  if (quoteEnv) candidates.push({ kind: 'quote', start: quoteEnv.start, end: quoteEnv.end, inner: quoteEnv.inner })
+  const bracketStart = text.indexOf('\\[')
+  if (bracketStart !== -1) {
+    const bracketEnd = text.indexOf('\\]', bracketStart + 2)
+    if (bracketEnd !== -1) candidates.push({ kind: 'math', start: bracketStart, end: bracketEnd + 2, inner: text.slice(bracketStart + 2, bracketEnd) })
+  }
+  const dollarStart = text.indexOf('$$')
+  if (dollarStart !== -1) {
+    const dollarEnd = text.indexOf('$$', dollarStart + 2)
+    if (dollarEnd !== -1) candidates.push({ kind: 'math', start: dollarStart, end: dollarEnd + 2, inner: text.slice(dollarStart + 2, dollarEnd) })
+  }
+  if (candidates.length === 0) return null
+  candidates.sort((a, b) => a.start - b.start)
+  return candidates[0]
+}
+
+/** Splits on blank lines into `<p>` blocks, pulling out `quote` environments and display-math blocks as their own `<blockquote>`/`math-block` elements first (so a blank line *inside* either doesn't fragment it, and so a display equation never ends up nested inside a `<p>` it isn't part of). */
 function convertBody(bodyText: string, ctx: ConvertCtx): string {
   const blocks: string[] = []
   let rest = bodyText
   for (;;) {
-    const env = findEnvironment(rest, 'quote')
-    if (!env) break
-    const before = rest.slice(0, env.start)
+    const found = findNextBlockExtraction(rest)
+    if (!found) break
+    const before = rest.slice(0, found.start)
     for (const p of splitParagraphs(before)) blocks.push(`<p>${convertInline(p, ctx)}</p>`)
-    blocks.push(`<blockquote class="quote">${convertInline(env.inner.trim(), ctx)}</blockquote>`)
-    rest = rest.slice(env.end)
+    if (found.kind === 'quote') {
+      blocks.push(`<blockquote class="quote">${convertInline(found.inner.trim(), ctx)}</blockquote>`)
+    } else {
+      // Raw LaTeX source on `data-latex`, same as the inline case above —
+      // never escaped/converted as prose, only HTML-attribute-escaped for
+      // safe embedding (`export.ts`'s own `\[\n${latex}\n\]` round-trips
+      // this verbatim).
+      blocks.push(`<span class="math-block" data-latex="${escapeAttr(found.inner.trim())}"></span>`)
+    }
+    rest = rest.slice(found.end)
   }
   for (const p of splitParagraphs(rest)) blocks.push(`<p>${convertInline(p, ctx)}</p>`)
   return blocks.join('')
