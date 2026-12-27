@@ -268,11 +268,22 @@ function resolveShorthandCitation(shorthand: ShorthandCitation, sourceByKey: Map
  * basically just a citation" shape first (see parseShorthandCitation) —
  * that's the only path a bare author name, or author + title with no year,
  * can ever succeed through, and only when it resolves unambiguously.
- * Anything else falls through to free-text scoring, which still requires
- * a year and/or a title overlap on top of the author match: a generic
- * explanatory aside essentially never combines those, so requiring one of
- * them (plus enough total signal) keeps this from firing on a footnote
- * that just happens to share a word with someone's paper title.
+ *
+ * Anything else falls through to free-text scoring, which is deliberately
+ * gated, not just additively scored: the author's own surname being
+ * mentioned is a *hard requirement* for every source considered at all —
+ * never the year alone, never a title-word overlap alone, no matter how
+ * much of either there is — and even then, the mention needs real
+ * corroboration that this is actually citing that work, not just a
+ * sentence that happens to name its author: the same year also mentioned,
+ * a genuine page reference *and* at least one shared title word, or a
+ * substantial (two-or-more-word) title overlap on its own. A generic
+ * explanatory aside that happens to name someone and a year, or that
+ * happens to share one incidental word with some source's title, is
+ * exactly the shape this is built to keep out — false positives silently
+ * replace an author's own prose with a wrong citation, where a false
+ * negative just leaves a real footnote exactly as real, so this errs hard
+ * toward the latter.
  */
 export function matchFootnoteToSource(plainText: string, sourceByKey: Map<string, Source>): Source | null {
   const shorthand = parseShorthandCitation(plainText)
@@ -293,27 +304,19 @@ export function matchFootnoteToSource(plainText: string, sourceByKey: Map<string
   const qualifying: { source: Source; score: number }[] = []
   for (const source of sourceByKey.values()) {
     const fields = source.bibtex.fields
-    let score = 0
-    let hasStrongSignal = false
-    if (fields.year && new RegExp(`\\b${fields.year}\\b`).test(plainText)) {
-      score += 2
-      hasStrongSignal = true
-    }
-    if (fields.author) {
-      for (const last of authorLastNames(fields.author)) {
-        if (last.length > 1 && new RegExp(`\\b${escapeRegExp(last.toLowerCase())}\\b`).test(lower)) {
-          score += 2
-          hasStrongSignal = true
-          break
-        }
-      }
-    }
-    if (fields.title) {
-      const hits = titleKeywords(fields.title).filter((w) => lower.includes(w)).length
-      score += hits
-    }
-    if (hasStrongSignal && hasPageRef) score += 1
-    if (hasStrongSignal && score >= 3) qualifying.push({ source, score })
+    if (!fields.author) continue
+    const authorMentioned = authorLastNames(fields.author).some((last) => last.length > 1 && new RegExp(`\\b${escapeRegExp(last.toLowerCase())}\\b`).test(lower))
+    if (!authorMentioned) continue
+
+    const yearMentioned = !!fields.year && new RegExp(`\\b${fields.year}\\b`).test(plainText)
+    const titleHits = fields.title ? titleKeywords(fields.title).filter((w) => lower.includes(w)).length : 0
+    const corroborated = yearMentioned || (hasPageRef && titleHits >= 1) || titleHits >= 2
+    if (!corroborated) continue
+
+    let score = 2 + titleHits // author match, plus however much title overlap there is
+    if (yearMentioned) score += 2
+    if (hasPageRef) score += 1
+    qualifying.push({ source, score })
   }
   if (qualifying.length === 0) return null
   qualifying.sort((a, b) => b.score - a.score)

@@ -52,6 +52,32 @@ describe('matchFootnoteToSource', () => {
     expect(matchFootnoteToSource('Widgets and gadgets are both discussed at length elsewhere.', byKey)).toBeNull()
   })
 
+  it('does not match on a mentioned year plus one incidental title word, without the author ever being mentioned at all', () => {
+    // Shares the year (2020) and one title keyword ("widgets") with `smith`
+    // purely by coincidence — an author's own surname is never mentioned,
+    // which should disqualify it regardless of everything else lining up.
+    expect(matchFootnoteToSource('By 2020, interest in widgets had grown substantially across the field.', byKey)).toBeNull()
+  })
+
+  it('does not match on an author mention plus a single incidental title word, with no year and no page reference', () => {
+    // "Smith" and "widgets" both appear, same as a real citation of `smith`
+    // would, but this reads as a plain sentence, not a citation — no year,
+    // no page number, nothing else tying it to that specific work.
+    expect(matchFootnoteToSource('Smith later became an avid collector of antique widgets.', byKey)).toBeNull()
+  })
+
+  it('does not match on an author mention plus a page reference alone, with no title overlap and no year', () => {
+    expect(matchFootnoteToSource('Smith kept a copy on his desk, page 12 dog-eared from use.', byKey)).toBeNull()
+  })
+
+  it('matches an author mention corroborated by a genuine page reference plus at least one shared title word', () => {
+    expect(matchFootnoteToSource('As Smith explains regarding widgets, p. 12, the method fails.', byKey)).toBe(smith)
+  })
+
+  it('matches an author mention corroborated by a substantial (two-or-more-word) title overlap alone, with no year or page reference', () => {
+    expect(matchFootnoteToSource('Jones later connected gadget theory with an earlier framework.', byKey)).toBe(jones)
+  })
+
   describe('shorthand citations (no extraneous text)', () => {
     it('matches "Lastname, p<page>"', () => {
       expect(matchFootnoteToSource('Smith, p123', byKey)).toBe(smith)
