@@ -377,7 +377,12 @@ async function convertBlocks(body: Element, ctx: WalkCtx): Promise<(Paragraph | 
     if (/^h[1-6]$/.test(tag)) {
       const level = Number(tag[1])
       const next = children[i + 1]
-      const hasRule = !!next && next.tagName.toLowerCase() === 'hr' && (next.classList.contains('print-title-rule') || next.classList.contains('print-section-rule'))
+      // Only the title gets a rule under it — a real amsart `\section`
+      // doesn't have one, just the bold centered-caps heading text itself.
+      // The `hr.print-section-rule` `addPrintChrome` still emits right
+      // after a root-level section heading is simply left unconsumed here
+      // and silently dropped by the generic `tag === 'hr'` fallback below.
+      const hasRule = !!next && next.tagName.toLowerCase() === 'hr' && next.classList.contains('print-title-rule')
       // The title (h1) and a root-level `\section` (h2) — "References"
       // included, via its own separate `convertReferencesSection` — are
       // all-caps at body size, not whatever size/case their own text

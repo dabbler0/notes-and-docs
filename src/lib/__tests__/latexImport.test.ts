@@ -329,4 +329,23 @@ Conclusion text.
     expect(result.root.html).toContain('data-source-id="s1"')
     expect(result.root.html).not.toContain('data-note')
   })
+
+  it('decodes LaTeX-escaped diacritics (punctuation accents, letter-named accents, and no-argument letter commands) in body text', () => {
+    const tex = "\\begin{document}\nCaf\\'e, M\\\"uller, Dvo\\v{r}\\'{a}k, Fran\\c{c}ois, and stra\\ss{}e.\n\\end{document}"
+    const result = parseLatexDocument(tex, empty, 'fallback')
+    expect(result.root.html).toContain('Café, Müller, Dvořák, François, and straße.')
+  })
+
+  it('decodes a diacritic right next to a recognized command, e.g. inside \\emph{}', () => {
+    const tex = "\\begin{document}\n\\emph{Caf\\'e} is nice.\n\\end{document}"
+    const result = parseLatexDocument(tex, empty, 'fallback')
+    expect(result.root.html).toContain('<i>Café</i>')
+  })
+
+  it('imports \\thanks{}/\\date{}/the title with diacritics decoded too', () => {
+    const tex = "\\title{Caf\\'e Culture}\n\\date{Reykjav\\'{\\i}k}\n\\thanks{Thanks to \\\"Uwe M\\\"uller.}\n\\begin{document}\nx\n\\end{document}"
+    const result = parseLatexDocument(tex, empty, 'fallback')
+    expect(result.title).toBe('Café Culture')
+    expect(result.authorNote).toBe('Thanks to Üwe Müller.')
+  })
 })

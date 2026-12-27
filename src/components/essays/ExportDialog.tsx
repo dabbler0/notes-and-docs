@@ -319,6 +319,10 @@ export function ExportDialog({ essay, nodeMap, doc, onClose }: { essay: Essay; n
              indent like any other paragraph. */
           p { text-indent: 0.5in; }
           .print-author, .print-venue, .print-date, .print-abstract p, p.mathlike-lead { text-indent: 0; }
+          /* A real amsart \\section has no rule under it, just the bold
+             centered-caps heading text itself — the title keeps its own
+             thicker rule (addPrintChrome's .print-title-rule), untouched. */
+          hr.print-section-rule { display: none; }
         `
             : ''
         }

@@ -10,7 +10,7 @@
 import type { Node as PMNode } from 'prosemirror-model'
 import { getChildIds, parseSegments } from './childMarkers'
 import { escapeHtml } from './html'
-import { citationLabel, citationLabelAuthorTitle, formatBibtex, formatCitation, trailingCitationFields, type TrailingFieldsOptions } from './bibtex'
+import { citationLabel, citationLabelAuthorTitle, decodedFields, formatBibtex, formatCitation, trailingCitationFields, type TrailingFieldsOptions } from './bibtex'
 import { renderMathHtml } from './math'
 import { isAbstractTitle } from './treeNumbering'
 import { nodeFootnotes } from '../models/essaysRepo'
@@ -98,7 +98,7 @@ function renderPrintCitation(el: HTMLElement, fnCtx: MarkdownFootnoteCtx): strin
     // `sup.print-footnote-ref` markup this produces (shared with every
     // real footnote) directly.
     const label = `fnc${fnCtx.counter.next++}`
-    const body = formatFootnoteCitation(source.bibtex, opts.bibliographyStyle ?? 'plain', note)
+    const body = formatFootnoteCitation(source.bibtex, note)
     fnCtx.defs.push(`[^${label}]: ${body}`)
     return `[^${label}]`
   }
@@ -374,7 +374,7 @@ function renderPrintCitationPm(node: PMNode, source: Source, fnCtx: PmMarkdownFo
   const note: string | undefined = node.attrs.note ?? undefined
   if (opts.placement === 'footnote') {
     const label = `fnc${fnCtx.counter.next++}`
-    const body = formatFootnoteCitation(source.bibtex, opts.bibliographyStyle ?? 'plain', note)
+    const body = formatFootnoteCitation(source.bibtex, note)
     fnCtx.defs.push(`[^${label}]: ${body}`)
     return `[^${label}]`
   }
@@ -1923,7 +1923,7 @@ function formatAuthorsNameOrder(authors: ParsedAuthor[]): string {
  * something this can get right automatically.
  */
 function formatApaEntry(entry: BibtexEntry, opts: TrailingFieldsOptions = {}): string {
-  const f = entry.fields
+  const f = decodedFields(entry)
   const authors = formatAuthorsApa(parseAuthorList(f.author))
   const year = f.year ? `(${mdEscapeText(f.year)})` : ''
   const title = mdEscapeText(f.title || entry.key)
@@ -1969,7 +1969,7 @@ function formatApaEntry(entry: BibtexEntry, opts: TrailingFieldsOptions = {}): s
  * does otherwise.
  */
 function formatMlaEntry(entry: BibtexEntry, opts: TrailingFieldsOptions = {}): string {
-  const f = entry.fields
+  const f = decodedFields(entry)
   const authors = formatAuthorsNameOrder(parseAuthorList(f.author))
   const title = mdEscapeText(f.title || entry.key)
   const translatedBy = f.translator ? `translated by ${mdEscapeText(f.translator)}` : ''
@@ -2022,7 +2022,7 @@ function formatMlaEntry(entry: BibtexEntry, opts: TrailingFieldsOptions = {}): s
  * already takes.
  */
 function formatChicagoEntry(entry: BibtexEntry, opts: TrailingFieldsOptions = {}): string {
-  const f = entry.fields
+  const f = decodedFields(entry)
   const authors = formatAuthorsNameOrder(parseAuthorList(f.author))
   const title = mdEscapeText(f.title || entry.key)
   const translatedBy = f.translator ? `Translated by ${mdEscapeText(f.translator)}.` : ''
@@ -2059,50 +2059,31 @@ function formatChicagoEntry(entry: BibtexEntry, opts: TrailingFieldsOptions = {}
 }
 
 /**
- * A footnote-placed citation's own body — just the first author's own
- * surname ("et al." once there's more than one), the title, and the
- * citation's own page-number/note if any — rather than a full
- * `formatCitation()`/`renderBibliographyEntry()` rendering of every field.
- * No journal name, no publisher, no ISBN/DOI/URL/bibtex-note — that fuller
- * information already lives in the References list the same source is
- * also sorted into, so a footnote only needs to identify *what* is being
- * cited. The one exception is a chapter-in-a-book entry (`booktitle`
- * set — the @inbook/@incollection case): its containing book's own title
- * is included too ("in *Book Title*"), since a chapter citation is
- * otherwise meaningless without it — a plain journal article's own venue
- * is never shown this way, only a book's.
- *
- * The title (and, for a chapter, the book title) takes the chosen
- * bibliography style's own markup convention for an article/chapter title
- * (`journal`/`booktitle` set) vs. a standalone work's title — quoted in
- * MLA/Chicago, italicized for a book in every non-plain style (including
- * APA, which otherwise never quotes an article title at all — only its
- * venue is italicized there), bare throughout for `'plain'`. Degrades the
- * same way every other formatter here does: a missing author just leaves
- * the title (and book title) on their own.
+ * A footnote-placed citation's own body, always in this one fixed
+ * "author-title" form — "Smith, "A Short Title," p. 12" or "Smith et al.,
+ * "A Short Title."" with no note — regardless of whichever
+ * `BibliographyStyle` the References list itself happens to use: just the
+ * first author's own surname ("et al." once there's more than one), the
+ * title (always quoted, never italicized — there's no book-vs-article
+ * distinction to make here, unlike a full bibliography entry), and the
+ * citation's own page-number/note if any, comma-separated rather than
+ * parenthesized. No journal, no publisher, no ISBN/DOI/URL/bibtex-note,
+ * and — deliberately, even for an @inbook/@incollection entry whose
+ * `booktitle` names the book a chapter is *from* — no venue of any kind:
+ * that fuller information already lives in the References list the same
+ * source is also sorted into, so a footnote only needs to identify *what*
+ * is being cited, not where it was published or what larger work it's
+ * part of. Degrades the same way every other formatter here does: a
+ * missing author just leaves the title on its own.
  */
-function formatFootnoteCitation(entry: BibtexEntry, style: BibliographyStyle, note?: string): string {
-  const f = entry.fields
+function formatFootnoteCitation(entry: BibtexEntry, note?: string): string {
+  const f = decodedFields(entry)
   const escapedTitle = mdEscapeText(f.title || entry.key)
   const authors = parseAuthorList(f.author)
   const authorPart = authors.length === 0 ? '' : authors.length === 1 ? mdEscapeText(authors[0].last) : `${mdEscapeText(authors[0].last)} et al.`
-  const isPartOfLargerWork = !!(f.journal || f.booktitle)
-  const hasVenue = !!f.booktitle
-  const quoteTitle = style !== 'plain' && style !== 'apa' && isPartOfLargerWork
-  const italicizeTitle = style !== 'plain' && !isPartOfLargerWork
-  let titlePiece: string
-  if (quoteTitle) {
-    titlePiece = hasVenue ? `"${escapedTitle},"` : `"${escapedTitle}."`
-  } else {
-    titlePiece = italicizeTitle ? `*${escapedTitle}*` : escapedTitle
-    if (!hasVenue) titlePiece += '.'
-  }
-  let body = [authorPart, titlePiece].filter(Boolean).join(', ')
-  if (hasVenue) {
-    const venueText = style === 'plain' ? mdEscapeText(f.booktitle!) : `*${mdEscapeText(f.booktitle!)}*`
-    body += quoteTitle ? ` in ${venueText}.` : `, in ${venueText}.`
-  }
-  return note ? `${body} (${mdEscapeText(note)})` : body
+  const titlePiece = note ? `"${escapedTitle},"` : `"${escapedTitle}."`
+  const body = [authorPart, titlePiece].filter(Boolean).join(', ')
+  return note ? `${body} ${mdEscapeText(note)}` : body
 }
 
 /**

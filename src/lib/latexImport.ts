@@ -21,6 +21,7 @@ import { citationHtml } from './bibtex'
 import { markerHtml } from './childMarkers'
 import { escapeAttr, escapeHtml } from './html'
 import { id } from './id'
+import { NO_ARG_LETTER_COMMANDS, tryDecodeAccent } from './latexDiacritics'
 import type { Footnote, Source } from '../models/types'
 
 export interface ParsedLatexNode {
@@ -372,6 +373,18 @@ function convertInline(text: string, ctx: ConvertCtx): string {
       }
       const cmdMatch = /^[A-Za-z]+/.exec(text.slice(i + 1))
       if (!cmdMatch) {
+        // Not a command word at all — one punctuation character right
+        // after the backslash. Most often a LaTeX accent (\'e, \"u, ...);
+        // see latexDiacritics.ts's own doc comment for why this and the
+        // cmd.length===1 case below are two separate call sites into the
+        // same decoder, not one.
+        const accentChar = text[i + 1]
+        const decoded = accentChar !== undefined ? tryDecodeAccent(accentChar, text, i + 2) : null
+        if (decoded) {
+          out += escapeHtml(decoded.char)
+          i = decoded.end
+          continue
+        }
         // A backslash escaping a single punctuation character (\&, \%, ...)
         // — handled in bulk by unescapeLiteral on the two-character slice.
         out += escapeHtml(unescapeLiteral(text.slice(i, i + 2)))
@@ -380,6 +393,24 @@ function convertInline(text: string, ctx: ConvertCtx): string {
       }
       const cmd = cmdMatch[0]
       const afterCmd = i + 1 + cmd.length
+      // A letter-named accent command (\v{s}, \c{c}, ...) — only when
+      // immediately followed by a brace, never a bare trailing letter
+      // (\vs with no brace/space is ambiguous with a real, longer command
+      // name — cmdMatch's own greedy match already treated it as one,
+      // same as real LaTeX itself would).
+      if (cmd.length === 1 && text[afterCmd] === '{') {
+        const decoded = tryDecodeAccent(cmd, text, afterCmd)
+        if (decoded) {
+          out += escapeHtml(decoded.char)
+          i = decoded.end
+          continue
+        }
+      }
+      if (cmd in NO_ARG_LETTER_COMMANDS) {
+        out += escapeHtml(NO_ARG_LETTER_COMMANDS[cmd])
+        i = text.slice(afterCmd, afterCmd + 2) === '{}' ? afterCmd + 2 : afterCmd
+        continue
+      }
       if (cmd === 'label') {
         const arg = readBraceArg(text, afterCmd)
         i = arg ? arg.end : afterCmd

@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   citationHtml,
   citationLabel,
+  citationLabelAuthorTitle,
   citationPage,
+  displayAuthors,
+  displayTitle,
   extractLegacyCitationNote,
   formatBibtex,
   formatCitation,
@@ -398,5 +401,28 @@ describe('formatBibtex', () => {
   it('leaves intentional LaTeX markup in a field value untouched — unlike exported prose, a BibTeX field is conventionally LaTeX source already', () => {
     const entry: BibtexEntry = { type: 'article', key: 'k', fields: { title: 'On the \\emph{Foo} of {IBM} and $\\alpha$ Particles' } }
     expect(formatBibtex(entry)).toContain("title = {On the \\emph{Foo} of {IBM} and $\\alpha$ Particles}")
+  })
+})
+
+describe('LaTeX-escaped diacritics in display rendering', () => {
+  const entry: BibtexEntry = { type: 'article', key: 'muller2020', fields: { author: 'M\\"uller, Hans', year: '2020', title: "Caf\\'e Culture", journal: 'Journal of Examples' } }
+
+  it('decodes them in displayAuthors/displayTitle', () => {
+    expect(displayAuthors(entry)).toBe('Müller, Hans')
+    expect(displayTitle(entry)).toBe('Café Culture')
+  })
+
+  it('decodes them in formatCitation', () => {
+    expect(formatCitation(entry)).toBe('Müller, Hans (2020). Café Culture. Journal of Examples.')
+  })
+
+  it('decodes them in the inline citation label (citationLabel/citationLabelOpen) and the author-title label', () => {
+    expect(citationLabel(entry)).toBe('(Müller, 2020)')
+    expect(citationLabelAuthorTitle(entry)).toBe('(Müller, "Café Culture")')
+  })
+
+  it('never decodes them in formatBibtex — a real .bib file should keep its own original LaTeX escapes', () => {
+    expect(formatBibtex(entry)).toContain('author = {M\\"uller, Hans}')
+    expect(formatBibtex(entry)).toContain("title = {Caf\\'e Culture}")
   })
 })

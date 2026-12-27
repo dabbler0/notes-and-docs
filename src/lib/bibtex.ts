@@ -1,5 +1,23 @@
 import type { BibtexEntry, Source } from '../models/types'
 import { escapeAttr, escapeHtml } from './html'
+import { decodeLatexDiacritics } from './latexDiacritics'
+
+/**
+ * `entry.fields`, with every value run through `decodeLatexDiacritics` —
+ * a traditional (non-UTF-8) `.bib` file always spells a diacritic as a
+ * LaTeX escape ("M\"uller", "Caf\'e") rather than the real character, so
+ * every *display* rendering of a bibliography entry (a citation chip, a
+ * References entry, a footnote citation, ...) reads them through this
+ * instead of `entry.fields` directly. `formatBibtex` is the one
+ * deliberate exception — round-tripping back to a real `.bib` file wants
+ * the original escapes preserved, not decoded, so it keeps reading
+ * `entry.fields` itself.
+ */
+export function decodedFields(entry: BibtexEntry): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(entry.fields)) out[k] = decodeLatexDiacritics(v)
+  return out
+}
 
 /**
  * Small, permissive BibTeX parser: supports `{ }` and `" "` delimited field
@@ -156,14 +174,16 @@ function shortAuthorNames(authors: string | undefined, fallback: string): string
 
 /** The part of `citationLabel`'s output inside the parens, e.g. "Smith, 2020" — shared with `citationLabelOpen` below, which needs the same text but without the closing paren. */
 function authorYearCore(entry: BibtexEntry): string {
-  const year = entry.fields.year ?? 'n.d.'
-  return `${shortAuthorNames(entry.fields.author, entry.key)}, ${year}`
+  const f = decodedFields(entry)
+  const year = f.year ?? 'n.d.'
+  return `${shortAuthorNames(f.author, entry.key)}, ${year}`
 }
 
 /** The author-title equivalent of `authorYearCore`, e.g. 'Smith, "An Early Paper"'. */
 function authorTitleCore(entry: BibtexEntry): string {
-  const title = entry.fields.title || entry.key
-  return `${shortAuthorNames(entry.fields.author, entry.key)}, "${title}"`
+  const f = decodedFields(entry)
+  const title = f.title || entry.key
+  return `${shortAuthorNames(f.author, entry.key)}, "${title}"`
 }
 
 /**
@@ -201,7 +221,7 @@ export function citationLabelOpen(entry: BibtexEntry): string {
 }
 
 export function displayTitle(entry: BibtexEntry): string {
-  return entry.fields.title || entry.key
+  return decodedFields(entry).title || entry.key
 }
 
 /**
@@ -265,7 +285,7 @@ export function trailingCitationFields(f: Record<string, string>, escape: (s: st
  * punctuation).
  */
 export function formatCitation(entry: BibtexEntry, escape: (s: string) => string = (s) => s, opts: TrailingFieldsOptions = {}): string {
-  const f = entry.fields
+  const f = decodedFields(entry)
   const sentences: string[] = []
   const authorYear = [f.author ? escape(f.author) : '', f.year ? `(${escape(f.year)})` : ''].filter(Boolean).join(' ')
   if (authorYear) sentences.push(authorYear)
@@ -284,7 +304,7 @@ export function formatCitation(entry: BibtexEntry, escape: (s: string) => string
 }
 
 export function displayAuthors(entry: BibtexEntry): string {
-  return entry.fields.author || ''
+  return decodedFields(entry).author || ''
 }
 
 export function emptyEntry(key: string): BibtexEntry {

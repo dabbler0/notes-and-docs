@@ -578,11 +578,11 @@ describe('print-mode citation styling (essayToMarkdown\'s citationOptions)', () 
     expect(ensureCitationSpacing(markdownToHtml(md))).toContain('[1, p. 5]')
   })
 
-  it('footnote placement replaces the citation with a numbered footnote reference whose body is just the first author\'s surname and the title', () => {
+  it('footnote placement replaces the citation with a numbered footnote reference whose body is just the first author\'s surname and the quoted title', () => {
     const { nodeMap, sources, sourceId } = sourceAndCitation()
     const md = essayToMarkdown(makeEssay('root'), nodeMap, { citationOptions: { sources, style: 'author-year', placement: 'footnote', orderedSourceIds: [sourceId] } })
     expect(md).toContain('As argued [^fnc1].')
-    expect(md).toContain('[^fnc1]: Smith, An Early Paper.')
+    expect(md).toContain('[^fnc1]: Smith, "An Early Paper."')
   })
 
   it('footnote placement shares one numbering sequence with the essay\'s own real footnotes', () => {
@@ -596,10 +596,10 @@ describe('print-mode citation styling (essayToMarkdown\'s citationOptions)', () 
     expect(md).toContain('A claim[^fn1]')
     expect(md).toContain('as argued [^fnc2]')
     expect(md).toContain('[^fn1]: A real footnote.')
-    expect(md).toContain('[^fnc2]: Smith, An Early Paper.')
+    expect(md).toContain('[^fnc2]: Smith, "An Early Paper."')
   })
 
-  it('quotes an article/chapter title in a footnote for MLA and Chicago, but leaves it bare for APA (matching each style\'s own bibliography-entry convention)', () => {
+  it('always quotes the title in a footnote, regardless of the chosen bibliography style — unlike a full References entry, a footnote citation has exactly one, fixed "author-title" form', () => {
     const source = makeSource({
       id: 's1',
       bibtex: { type: 'article', key: 'smith2020', fields: { author: 'Smith, Jane', year: '2020', title: 'An Early Paper', journal: 'Journal of Examples' } },
@@ -607,25 +607,22 @@ describe('print-mode citation styling (essayToMarkdown\'s citationOptions)', () 
     const root = makeNode({ id: 'root', draftContent: '<p>As argued <cite class="citation" data-source-id="s1" data-cite-v="2">(Stale, 1999)</cite>.</p>' })
     const nodeMap = new Map([['root', root]])
     const sources = new Map([['s1', source]])
-    const mla = essayToMarkdown(makeEssay('root'), nodeMap, { citationOptions: { sources, style: 'author-year', placement: 'footnote', orderedSourceIds: ['s1'], bibliographyStyle: 'mla' } })
-    expect(mla).toContain('[^fnc1]: Smith, "An Early Paper."')
-    const chicago = essayToMarkdown(makeEssay('root'), nodeMap, { citationOptions: { sources, style: 'author-year', placement: 'footnote', orderedSourceIds: ['s1'], bibliographyStyle: 'chicago' } })
-    expect(chicago).toContain('[^fnc1]: Smith, "An Early Paper."')
-    const apa = essayToMarkdown(makeEssay('root'), nodeMap, { citationOptions: { sources, style: 'author-year', placement: 'footnote', orderedSourceIds: ['s1'], bibliographyStyle: 'apa' } })
-    expect(apa).toContain('[^fnc1]: Smith, An Early Paper.')
+    for (const style of ['mla', 'chicago', 'apa', 'plain'] as const) {
+      const md = essayToMarkdown(makeEssay('root'), nodeMap, { citationOptions: { sources, style: 'author-year', placement: 'footnote', orderedSourceIds: ['s1'], bibliographyStyle: style } })
+      expect(md).toContain('[^fnc1]: Smith, "An Early Paper."')
+    }
   })
 
-  it('italicizes a standalone book\'s title in a footnote for every non-plain style', () => {
+  it('never italicizes a standalone book\'s title in a footnote — quoted the same as any other entry, regardless of style', () => {
     const source = makeSource({ id: 's1', bibtex: { type: 'book', key: 'smith2020', fields: { author: 'Smith, Jane', year: '2020', title: 'A Whole Book', publisher: 'Example Press' } } })
     const root = makeNode({ id: 'root', draftContent: '<p>As argued <cite class="citation" data-source-id="s1" data-cite-v="2">(Stale, 1999)</cite>.</p>' })
     const nodeMap = new Map([['root', root]])
     const sources = new Map([['s1', source]])
-    for (const style of ['apa', 'mla', 'chicago'] as const) {
+    for (const style of ['apa', 'mla', 'chicago', 'plain'] as const) {
       const md = essayToMarkdown(makeEssay('root'), nodeMap, { citationOptions: { sources, style: 'author-year', placement: 'footnote', orderedSourceIds: ['s1'], bibliographyStyle: style } })
-      expect(md).toContain('[^fnc1]: Smith, *A Whole Book*.')
+      expect(md).toContain('[^fnc1]: Smith, "A Whole Book."')
+      expect(md).not.toContain('*A Whole Book*')
     }
-    const plain = essayToMarkdown(makeEssay('root'), nodeMap, { citationOptions: { sources, style: 'author-year', placement: 'footnote', orderedSourceIds: ['s1'], bibliographyStyle: 'plain' } })
-    expect(plain).toContain('[^fnc1]: Smith, A Whole Book.')
   })
 
   it('omits venue, publisher, and trailing ISBN/DOI/URL/note fields from a footnote body', () => {
@@ -648,7 +645,9 @@ describe('print-mode citation styling (essayToMarkdown\'s citationOptions)', () 
     })
     const root = makeNode({ id: 'root', draftContent: '<p>As argued <cite class="citation" data-source-id="s1" data-cite-v="2" data-note="p. 5">(Stale, 1999)</cite>.</p>' })
     const md = essayToMarkdown(makeEssay('root'), new Map([['root', root]]), { citationOptions: { sources: new Map([['s1', source]]), style: 'author-year', placement: 'footnote', orderedSourceIds: ['s1'], bibliographyStyle: 'chicago' } })
-    expect(md).toContain('[^fnc1]: Smith, "An Early Paper." (p. 5)')
+    // Comma-separated (the title's own closing quote carries the comma),
+    // not parenthesized — the conventional Chicago-note shape.
+    expect(md).toContain('[^fnc1]: Smith, "An Early Paper," p. 5')
   })
 
   it('uses "et al." once there\'s more than one author, keeping only the first author\'s surname', () => {
@@ -661,7 +660,7 @@ describe('print-mode citation styling (essayToMarkdown\'s citationOptions)', () 
     expect(md).toContain('[^fnc1]: Smith et al., "An Early Paper."')
   })
 
-  it('includes the containing book\'s own title for a chapter-in-a-book entry (booktitle set), but no other entry\'s venue', () => {
+  it('never includes the containing book\'s own title for a chapter-in-a-book entry (booktitle set) in a footnote — not its venue, same as any other entry\'s', () => {
     const chapter = makeSource({
       id: 's1',
       bibtex: { type: 'incollection', key: 'smith2020', fields: { author: 'Smith, Jane', year: '2020', title: 'A Chapter', booktitle: 'The Big Book' } },
@@ -676,16 +675,13 @@ describe('print-mode citation styling (essayToMarkdown\'s citationOptions)', () 
         '<p>As argued <cite class="citation" data-source-id="s1" data-cite-v="2">(Stale, 1999)</cite> and <cite class="citation" data-source-id="s2" data-cite-v="2">(Stale, 1999)</cite>.</p>',
     })
     const sources = new Map([['s1', chapter], ['s2', article]])
-    const chicago = essayToMarkdown(makeEssay('root'), new Map([['root', root]]), { citationOptions: { sources, style: 'author-year', placement: 'footnote', orderedSourceIds: ['s1', 's2'], bibliographyStyle: 'chicago' } })
-    expect(chicago).toContain('[^fnc1]: Smith, "A Chapter," in *The Big Book*.')
-    expect(chicago).toContain('[^fnc2]: Doe, "An Article."')
-    expect(chicago).not.toContain('Journal of Examples')
-
-    const apa = essayToMarkdown(makeEssay('root'), new Map([['root', root]]), { citationOptions: { sources, style: 'author-year', placement: 'footnote', orderedSourceIds: ['s1', 's2'], bibliographyStyle: 'apa' } })
-    expect(apa).toContain('[^fnc1]: Smith, A Chapter, in *The Big Book*.')
-
-    const plain = essayToMarkdown(makeEssay('root'), new Map([['root', root]]), { citationOptions: { sources, style: 'author-year', placement: 'footnote', orderedSourceIds: ['s1', 's2'], bibliographyStyle: 'plain' } })
-    expect(plain).toContain('[^fnc1]: Smith, A Chapter, in The Big Book.')
+    for (const style of ['chicago', 'apa', 'plain'] as const) {
+      const md = essayToMarkdown(makeEssay('root'), new Map([['root', root]]), { citationOptions: { sources, style: 'author-year', placement: 'footnote', orderedSourceIds: ['s1', 's2'], bibliographyStyle: style } })
+      expect(md).toContain('[^fnc1]: Smith, "A Chapter."')
+      expect(md).toContain('[^fnc2]: Doe, "An Article."')
+      expect(md).not.toContain('Big Book')
+      expect(md).not.toContain('Journal of Examples')
+    }
   })
 
   it('falls back to the chip\'s own frozen text when its source no longer exists', () => {
@@ -1407,5 +1403,27 @@ describe('renderBibliographyEntry: apa/mla/chicago', () => {
     const md = referencesMarkdown(new Map([['root', root]]), new Map([['s-smith', smith]]), 'mla')
     expect(md).toContain('*Journal of Examples*')
     expect(md).not.toContain('<em>')
+  })
+})
+
+describe('LaTeX-escaped diacritics decoded in every bibliography-entry rendering', () => {
+  const entry: BibtexEntry = { type: 'article', key: 'muller2020', fields: { author: 'M\\"uller, Hans', year: '2020', title: "Caf\\'e Culture", journal: 'Journal of Examples' } }
+
+  it('decodes them in renderBibliographyEntry, for every style', () => {
+    for (const style of ['plain', 'apa', 'mla', 'chicago'] as const) {
+      const md = renderBibliographyEntry(entry, style)
+      expect(md).toContain('Müller')
+      expect(md).toContain('Café Culture')
+      expect(md).not.toContain('\\"')
+      expect(md).not.toContain("\\'")
+    }
+  })
+
+  it('decodes them in a footnote-placed citation', () => {
+    const root = makeNode({ id: 'root', draftContent: `<p>As argued <cite class="citation" data-source-id="s1" data-cite-v="2">(Stale, 1999)</cite>.</p>` })
+    const md = essayToMarkdown(makeEssay('root'), new Map([['root', root]]), {
+      citationOptions: { sources: new Map([['s1', makeSource({ id: 's1', bibtex: entry })]]), style: 'author-year', placement: 'footnote', orderedSourceIds: ['s1'] },
+    })
+    expect(md).toContain('[^fnc1]: Müller, "Café Culture."')
   })
 })
