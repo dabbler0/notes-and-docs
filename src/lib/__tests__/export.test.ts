@@ -1,7 +1,22 @@
 import { describe, expect, it } from 'vitest'
-import { addAuthorAttribution, addPrintChrome, applyMathlikeHeadings, ensureCitationSpacing, essayToLatex, essayToMarkdown, floatPrintFootnotes, markdownToHtml, moveFootnoteCitationsPastPeriod, referencesHtml, referencesMarkdown, renderBibliographyEntry } from '../export'
+import {
+  addAuthorAttribution,
+  addPrintChrome,
+  applyMathlikeHeadings,
+  ensureCitationSpacing,
+  essayToLatex,
+  essayToMarkdown,
+  floatPrintFootnotes,
+  markdownToHtml,
+  moveFootnoteCitationsPastPeriod,
+  pmEssayToMarkdown,
+  referencesHtml,
+  referencesMarkdown,
+  renderBibliographyEntry,
+} from '../export'
 import { citationHtml } from '../bibtex'
 import { markerHtml } from '../childMarkers'
+import { essayDocFromJSON } from '../pmSchema'
 import type { BibtexEntry, Essay, EssayNode, Source } from '../../models/types'
 
 function makeSource(overrides: Partial<Source> & { id: string } = { id: 's1' }): Source {
@@ -597,6 +612,69 @@ describe('print-mode citation styling (essayToMarkdown\'s citationOptions)', () 
     expect(md).toContain('as argued [^fnc2]')
     expect(md).toContain('[^fn1]: A real footnote.')
     expect(md).toContain('[^fnc2]: Smith, "An Early Paper."')
+  })
+
+  it('renders a citation already nested inside a real footnote inline — same format as any other inline citation — never as a second, nested footnote, even with placement: footnote selected', () => {
+    const source = makeSource({ id: 's1', bibtex: { type: 'article', key: 'smith2020', fields: { author: 'Smith, Jane', year: '2020', title: 'An Early Paper' } } })
+    const root = makeNode({
+      id: 'root',
+      draftContent: '<p>A claim.<sup class="footnote-ref" data-footnote-id="f1"></sup></p>',
+      footnotes: [{ id: 'f1', content: '<p>See <cite class="citation" data-source-id="s1" data-cite-v="2">(Stale, 1999)</cite> for details.</p>' }],
+    })
+    const md = essayToMarkdown(makeEssay('root'), new Map([['root', root]]), {
+      citationOptions: { sources: new Map([['s1', source]]), style: 'author-year', placement: 'footnote', orderedSourceIds: ['s1'] },
+    })
+    // Exactly one footnote definition — the citation never spawned its own.
+    expect(md.match(/^\[\^\w+\]:/gm)).toHaveLength(1)
+    expect(md).not.toContain('[^fnc')
+
+    const html = ensureCitationSpacing(markdownToHtml(md))
+    expect(html).not.toContain('print-citation')
+    // Exactly one footnote-definition <li>, and the citation renders as
+    // plain inline text right inside it — not a second footnote-ref
+    // marker nested inside the first footnote's own content.
+    const footnoteLis = html.match(/<li id="fn-[^"]*">.*?<\/li>/gs) ?? []
+    expect(footnoteLis).toHaveLength(1)
+    expect(footnoteLis[0]).toContain('See (Smith, 2020) for details.')
+    expect(footnoteLis[0]).not.toContain('footnote-ref')
+  })
+
+  it('(PM model) renders a citation already nested inside a real footnote inline, never as a second, nested footnote', () => {
+    const source = makeSource({ id: 's1', bibtex: { type: 'article', key: 'smith2020', fields: { author: 'Smith, Jane', year: '2020', title: 'An Early Paper' } } })
+    const doc = essayDocFromJSON({
+      type: 'doc',
+      content: [
+        {
+          type: 'section',
+          attrs: { id: 'root' },
+          content: [
+            { type: 'section_title', content: [{ type: 'text', text: 'Essay' }] },
+            {
+              type: 'paragraph',
+              content: [
+                { type: 'text', text: 'A claim.' },
+                {
+                  type: 'footnote',
+                  content: [{ type: 'text', text: 'See ' }, { type: 'citation', attrs: { sourceId: 's1' } }, { type: 'text', text: ' for details.' }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+    const md = pmEssayToMarkdown('Essay', doc, new Map([['s1', source]]), {
+      citationOptions: { style: 'author-year', placement: 'footnote', orderedSourceIds: ['s1'] },
+    })
+    expect(md.match(/^\[\^\w+\]:/gm)).toHaveLength(1)
+    expect(md).not.toContain('[^fnc')
+
+    const html = ensureCitationSpacing(markdownToHtml(md))
+    expect(html).not.toContain('print-citation')
+    const footnoteLis = html.match(/<li id="fn-[^"]*">.*?<\/li>/gs) ?? []
+    expect(footnoteLis).toHaveLength(1)
+    expect(footnoteLis[0]).toContain('See (Smith, 2020) for details.')
+    expect(footnoteLis[0]).not.toContain('footnote-ref')
   })
 
   it('always quotes the title in a footnote, regardless of the chosen bibliography style — unlike a full References entry, a footnote citation has exactly one, fixed "author-title" form', () => {

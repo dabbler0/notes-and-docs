@@ -57,6 +57,8 @@ interface MarkdownFootnoteCtx {
   counter: { next: number }
   /** Only set for the print/PDF export path — see `PrintCitationOptions`'s own doc comment. */
   citationOptions?: PrintCitationOptions
+  /** Set by `renderMarkdownFootnoteRef` while walking a real footnote's own body — a citation found there always renders inline (`renderPrintCitation`'s own doc comment), regardless of `PrintCitationOptions.placement`: a footnote can't itself contain a second, nested footnote, and the document model has always allowed a citation chip inside one (the editor never stopped a citation from being inserted with the caret inside a footnote), so this isn't just a LaTeX-import concern. */
+  insideFootnote?: boolean
 }
 
 /**
@@ -77,14 +79,14 @@ function printCitationSpan(escapedText: string): string {
   return `<cite class="print-citation">${escapedText}</cite>`
 }
 
-/** A `.citation` chip's print-export rendering — `PrintCitationOptions.style`/`.placement` applied fresh against `el`'s own `data-source-id`/`data-note`, rather than the chip's already-baked label text (which `inlineHtmlToMarkdown`'s own `default` case would otherwise just read verbatim, same as the plain .md export always does). Falls back to that same verbatim text when there's no source to re-render from — a deleted source, or a chip predating `data-source-id` entirely — since there's nothing to restyle it from. */
+/** A `.citation` chip's print-export rendering — `PrintCitationOptions.style`/`.placement` applied fresh against `el`'s own `data-source-id`/`data-note`, rather than the chip's already-baked label text (which `inlineHtmlToMarkdown`'s own `default` case would otherwise just read verbatim, same as the plain .md export always does). Falls back to that same verbatim text when there's no source to re-render from — a deleted source, or a chip predating `data-source-id` entirely — since there's nothing to restyle it from. A citation already sitting inside a real footnote (`fnCtx.insideFootnote`) always renders inline regardless of `opts.placement` — see `MarkdownFootnoteCtx.insideFootnote`'s own doc comment. */
 function renderPrintCitation(el: HTMLElement, fnCtx: MarkdownFootnoteCtx): string {
   const opts = fnCtx.citationOptions!
   const sourceId = el.getAttribute('data-source-id')
   const source = sourceId ? opts.sources.get(sourceId) : undefined
   if (!source) return printCitationSpan(mdEscapeText(el.textContent ?? ''))
   const note = el.getAttribute('data-note') ?? undefined
-  if (opts.placement === 'footnote') {
+  if (opts.placement === 'footnote' && !fnCtx.insideFootnote) {
     // Same shared counter as a real footnote — see MarkdownFootnoteCtx's
     // own doc comment — so a footnote-placed citation and the essay's own
     // real footnotes read as one continuous numbered sequence (the
@@ -172,8 +174,9 @@ function renderMarkdownFootnoteRef(footnoteId: string | null, fnCtx: MarkdownFoo
   if (contentHtml == null) return ''
   const label = `fn${fnCtx.counter.next++}`
   const contentDoc = new DOMParser().parseFromString(contentHtml, 'text/html')
+  const innerCtx: MarkdownFootnoteCtx = { ...fnCtx, insideFootnote: true }
   const contentMd = Array.from(contentDoc.body.childNodes)
-    .map((n) => inlineHtmlToMarkdown(n, fnCtx))
+    .map((n) => inlineHtmlToMarkdown(n, innerCtx))
     .join(' ')
     .replace(/\s+/g, ' ')
     .trim()
@@ -366,13 +369,15 @@ interface PmMarkdownFootnoteCtx {
   counter: { next: number }
   sources: Map<string, Source>
   citationOptions?: PmPrintCitationOptions
+  /** Same as `MarkdownFootnoteCtx.insideFootnote` — set by `footnoteMarkdownPm` while walking a real footnote's own content. */
+  insideFootnote?: boolean
 }
 
-/** The PM-doc equivalent of `renderPrintCitation` above — same logic, applied fresh against `node.attrs` instead of a DOM element's `data-*` attributes. */
+/** The PM-doc equivalent of `renderPrintCitation` above — same logic, applied fresh against `node.attrs` instead of a DOM element's `data-*` attributes, including the same `insideFootnote` override. */
 function renderPrintCitationPm(node: PMNode, source: Source, fnCtx: PmMarkdownFootnoteCtx): string {
   const opts = fnCtx.citationOptions!
   const note: string | undefined = node.attrs.note ?? undefined
-  if (opts.placement === 'footnote') {
+  if (opts.placement === 'footnote' && !fnCtx.insideFootnote) {
     const label = `fnc${fnCtx.counter.next++}`
     const body = formatFootnoteCitation(source.bibtex, note)
     fnCtx.defs.push(`[^${label}]: ${body}`)
@@ -397,7 +402,8 @@ function citationMarkdownPm(node: PMNode, fnCtx: PmMarkdownFootnoteCtx): string 
 /** A `footnote` node's markdown — its content is real, already-parsed PM inline content (see `pmSchema.ts`'s own doc comment), so unlike `renderMarkdownFootnoteRef` above there's no separate `footnotesById` lookup or `DOMParser` re-parse needed: just walk it the same way any other inline content gets walked. */
 function footnoteMarkdownPm(node: PMNode, fnCtx: PmMarkdownFootnoteCtx): string {
   const label = `fn${fnCtx.counter.next++}`
-  const contentMd = inlineContentToMarkdownPm(node, fnCtx).replace(/\s+/g, ' ').trim()
+  const innerCtx: PmMarkdownFootnoteCtx = { ...fnCtx, insideFootnote: true }
+  const contentMd = inlineContentToMarkdownPm(node, innerCtx).replace(/\s+/g, ' ').trim()
   fnCtx.defs.push(`[^${label}]: ${contentMd}`)
   return `[^${label}]`
 }

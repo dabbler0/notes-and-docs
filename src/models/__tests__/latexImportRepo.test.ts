@@ -171,4 +171,26 @@ describe('importLatexProject', () => {
     })
     expect(nestedInsideBulletList).toBe(true)
   })
+
+  it('embeds a citation chip inside a real footnote node when \\cite{} sits alongside other text, rather than collapsing the whole footnote away', async () => {
+    const zip = new JSZip()
+    zip.file('refs.bib', '@article{smith2020, title = {A Study}, author = {John Smith}, year = {2020}}')
+    zip.file('main.tex', '\\begin{document}\nA claim.\\footnote{See \\cite{smith2020} for details.}\n\\end{document}')
+    const blob = await zip.generateAsync({ type: 'blob' })
+    const summary = await importLatexProject(blob)
+    const doc = PMNode.fromJSON(schema, summary.essay.doc)
+
+    let footnoteNode: PMNode | null = null
+    let citationInsideFootnote = false
+    doc.descendants((n) => {
+      if (n.type.name === 'footnote') footnoteNode = n
+    })
+    expect(footnoteNode).not.toBeNull()
+    footnoteNode!.descendants((n) => {
+      if (n.type.name === 'citation') citationInsideFootnote = true
+    })
+    expect(citationInsideFootnote).toBe(true)
+    expect(footnoteNode!.textContent).toContain('See')
+    expect(footnoteNode!.textContent).toContain('for details')
+  })
 })

@@ -328,6 +328,35 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
+/**
+ * Whether a `\footnote{}`'s own already-converted HTML contains an
+ * explicit citation chip (from a `\cite{}`/`\citep{}`/... the author
+ * wrote directly inside the footnote — `CITE_COMMANDS`' own handling in
+ * `convertInline`, which already ran by the time this sees the HTML), and,
+ * if there's exactly one such chip and *nothing else* of substance in the
+ * footnote (no other text once the chip itself is taken back out), the
+ * `Source` it names — meaning the footnote is really just that one
+ * citation wearing a `\footnote{}` wrapper and should become a real,
+ * standalone citation rather than a footnote at all. Two or more chips,
+ * or one chip alongside real surrounding prose, both leave `soleSource`
+ * null (ambiguous in the first case, deliberately not collapsed in the
+ * second — see the `\footnote` handling's own doc comment above for why).
+ */
+function footnoteCitationCheck(innerHtml: string, sourceByKey: Map<string, Source>): { hasExplicitCitation: boolean; soleSource: Source | null } {
+  const div = document.createElement('div')
+  div.innerHTML = innerHtml
+  const citationEls = Array.from(div.querySelectorAll('.citation'))
+  if (citationEls.length === 0) return { hasExplicitCitation: false, soleSource: null }
+  let soleSource: Source | null = null
+  if (citationEls.length === 1) {
+    const sourceId = citationEls[0].getAttribute('data-source-id')
+    citationEls[0].remove()
+    const remaining = div.textContent?.trim() ?? ''
+    if (remaining === '' && sourceId) soleSource = [...sourceByKey.values()].find((s) => s.id === sourceId) ?? null
+  }
+  return { hasExplicitCitation: true, soleSource }
+}
+
 // ---- LaTeX inline/body -> HTML -------------------------------------------
 
 interface ConvertCtx {
@@ -432,8 +461,32 @@ function convertInline(text: string, ctx: ConvertCtx): string {
           continue
         }
         const innerHtml = convertInline(arg.arg, ctx)
-        const plain = stripHtml(innerHtml)
-        const matched = matchFootnoteToSource(plain, ctx.sourceByKey)
+        // An *explicit* `\cite{}`/`\citep{}`/... inside the footnote's own
+        // text (as opposed to a footnote that merely *reads* like a
+        // citation in prose — matchFootnoteToSource's own heuristic,
+        // tried only when there's no explicit citation at all) already
+        // became a real citation chip during the convertInline pass just
+        // above. When that chip is the footnote's *entire* content —
+        // nothing left once it's taken back out, e.g. `\footnote{\cite{
+        // smith2020}}` — the footnote is really just a citation wearing a
+        // `\footnote{}` wrapper, and becomes a real, standalone citation,
+        // not a footnote. Otherwise — real prose alongside the citation,
+        // e.g. `\footnote{See \cite{smith2020} for details.}` — the chip
+        // stays embedded right where it is, inside a real footnote, and
+        // matchFootnoteToSource never runs at all: there's no ambiguity
+        // left for its own looser free-text heuristic to resolve once the
+        // author wrote \cite{} themselves, and running it anyway risked
+        // matching on the chip's own rendered label text and discarding
+        // the surrounding prose — the exact false-positive this is here
+        // to prevent.
+        const { hasExplicitCitation, soleSource } = footnoteCitationCheck(innerHtml, ctx.sourceByKey)
+        if (soleSource) {
+          out += `${citationHtml(soleSource)}&nbsp;`
+          ctx.stats.footnotesConverted++
+          i = arg.end
+          continue
+        }
+        const matched = hasExplicitCitation ? null : matchFootnoteToSource(stripHtml(innerHtml), ctx.sourceByKey)
         if (matched) {
           out += `${citationHtml(matched)}&nbsp;`
           ctx.stats.footnotesConverted++

@@ -276,6 +276,59 @@ Conclusion text.
     expect(result.stats.footnotesKept).toBe(1)
   })
 
+  it('collapses a \\footnote{} whose entire content is one explicit \\cite{} into a standalone citation, same as before', () => {
+    const smith = makeSource('s1', 'smith2020', { author: 'John Smith', year: '2020', title: 'A Study' })
+    const byKey = new Map([['smith2020', smith]])
+    const tex = '\\begin{document}\nA claim.\\footnote{\\cite{smith2020}}\n\\end{document}'
+    const result = parseLatexDocument(tex, byKey, 'fallback')
+    expect(result.root.footnotes).toHaveLength(0)
+    expect(result.root.html).toContain('data-source-id="s1"')
+    expect(result.stats.footnotesConverted).toBe(1)
+    expect(result.stats.footnotesKept).toBe(0)
+  })
+
+  it('keeps a footnote real, with the citation embedded as a chip inside it, when an explicit \\cite{} sits alongside other text — never collapses the whole footnote down to just the citation', () => {
+    const smith = makeSource('s1', 'smith2020', { author: 'John Smith', year: '2020', title: 'A Study' })
+    const byKey = new Map([['smith2020', smith]])
+    const tex = '\\begin{document}\nA claim.\\footnote{See \\cite{smith2020} for details.}\n\\end{document}'
+    const result = parseLatexDocument(tex, byKey, 'fallback')
+    expect(result.root.footnotes).toHaveLength(1)
+    expect(result.stats.footnotesConverted).toBe(0)
+    expect(result.stats.footnotesKept).toBe(1)
+    const content = result.root.footnotes[0].content
+    expect(content).toContain('See')
+    expect(content).toContain('for details')
+    expect(content).toContain('data-source-id="s1"')
+  })
+
+  it('does not run the free-text matching heuristic at all when an explicit \\cite{} is present — even if the surrounding prose alone would otherwise look citation-like', () => {
+    const smith = makeSource('s1', 'smith2020', { author: 'John Smith', year: '2020', title: 'A Study' })
+    const jones = makeSource('s2', 'jones2019', { author: 'Alice Jones', year: '2019', title: 'Other Work' })
+    const byKey = new Map([['smith2020', smith], ['jones2019', jones]])
+    // Mentions Jones (2019) in plain prose *and* explicitly cites Smith —
+    // the explicit \cite should win outright, with Jones's own mention
+    // left as plain text rather than also being matched/converted.
+    const tex = '\\begin{document}\nA claim.\\footnote{As Jones (2019) and \\cite{smith2020} both show, this holds.}\n\\end{document}'
+    const result = parseLatexDocument(tex, byKey, 'fallback')
+    expect(result.root.footnotes).toHaveLength(1)
+    const content = result.root.footnotes[0].content
+    expect(content).toContain('data-source-id="s1"')
+    expect(content).not.toContain('data-source-id="s2"')
+    expect(content).toContain('Jones (2019)')
+  })
+
+  it('keeps a footnote real when it has two explicit \\cite{} commands and nothing else — ambiguous, so not collapsed to either one', () => {
+    const smith = makeSource('s1', 'smith2020', { author: 'John Smith', year: '2020', title: 'A Study' })
+    const jones = makeSource('s2', 'jones2019', { author: 'Alice Jones', year: '2019', title: 'Other Work' })
+    const byKey = new Map([['smith2020', smith], ['jones2019', jones]])
+    const tex = '\\begin{document}\nA claim.\\footnote{\\cite{smith2020}\\cite{jones2019}}\n\\end{document}'
+    const result = parseLatexDocument(tex, byKey, 'fallback')
+    expect(result.root.footnotes).toHaveLength(1)
+    const content = result.root.footnotes[0].content
+    expect(content).toContain('data-source-id="s1"')
+    expect(content).toContain('data-source-id="s2"')
+  })
+
   it('attaches a footnote to the section it actually appears in, not the root', () => {
     const tex = '\\begin{document}\n\\section{One}\nText.\\footnote{An aside with nothing citation-like.}\n\\end{document}'
     const result = parseLatexDocument(tex, empty, 'fallback')
