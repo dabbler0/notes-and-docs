@@ -46,6 +46,13 @@ async function stylesXml(blob: Blob): Promise<string> {
   return zip.file('word/styles.xml')!.async('string')
 }
 
+/** The single `<w:p>...</w:p>` block containing `text` — pPr child-element order is schema-fixed (`pStyle`, `pBdr`, `jc`, ...), not the order options were passed in JS, so asserting on a whole paragraph's own properties is more robust than assuming any two of them sit adjacent in the raw XML. */
+function paragraphContaining(xml: string, text: string): string {
+  const match = xml.match(/<w:p>[\s\S]*?<\/w:p>/g)?.find((p) => p.includes(text))
+  if (!match) throw new Error(`No <w:p> found containing "${text}"`)
+  return match
+}
+
 describe('essayToDocxBlob', () => {
   it('renders headings, a citation as a real footnote, and a References entry', async () => {
     const s1 = makeSource({ id: 's1', bibtex: { type: 'article', key: 'smith2020', fields: { title: 'A Study of Things', author: 'Smith, Jane', year: '2020', journal: 'Journal of Testing' } } })
@@ -285,5 +292,76 @@ describe('essayToDocxBlob', () => {
     // list handler ever catches it again.
     expect(xml.match(/footnoteReference/g)).toHaveLength(3)
     expect(xml).not.toMatch(/<w:t xml:space="preserve">1\. <\/w:t>/)
+  })
+
+  it('renders amsart-style headings/paragraphs: centered all-caps title/section/References, bold run-in subsections, and first-line-indented paragraphs', async () => {
+    const doc = essayDocFromJSON({
+      type: 'doc',
+      content: [
+        {
+          type: 'section',
+          attrs: { id: 'root' },
+          content: [
+            { type: 'section_title', content: [{ type: 'text', text: 'My Essay Title' }] },
+            { type: 'paragraph', content: [{ type: 'text', text: 'Root-level intro paragraph.' }] },
+            {
+              type: 'section',
+              attrs: { id: 'bg' },
+              content: [
+                { type: 'section_title', content: [{ type: 'text', text: 'Background' }] },
+                { type: 'paragraph', content: [{ type: 'text', text: 'Background intro paragraph.' }] },
+                {
+                  type: 'section',
+                  attrs: { id: 'pw' },
+                  content: [
+                    { type: 'section_title', content: [{ type: 'text', text: 'Prior Work' }] },
+                    { type: 'paragraph', content: [{ type: 'text', text: 'Subsection body text.' }] },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+    const blob = await essayToDocxBlob({ id: 'e1', title: 'My Essay Title', rootNodeId: 'root', createdAt: 0, updatedAt: 0 }, undefined, doc, new Map(), {
+      bibliographyStyle: 'chicago',
+      includeUrlWhenDoi: true,
+      author: { name: 'Jane Q. Author' },
+    })
+    const xml = await documentXml(blob)
+
+    // Title: centered, all-caps, body-size (24 half-points == 12pt).
+    const title = paragraphContaining(xml, 'My Essay Title')
+    expect(title).toContain('<w:pStyle w:val="Heading1"/>')
+    expect(title).toContain('<w:jc w:val="center"/>')
+    expect(title).toContain('<w:caps/>')
+    expect(title).toContain('<w:sz w:val="24"/>')
+
+    // Root-level section heading: same treatment, same as "References" would get.
+    const background = paragraphContaining(xml, 'Background')
+    expect(background).toContain('<w:pStyle w:val="Heading2"/>')
+    expect(background).toContain('<w:jc w:val="center"/>')
+    expect(background).toContain('<w:caps/>')
+    expect(background).toContain('<w:sz w:val="24"/>')
+
+    // The subsection becomes an inline bold run-in — full decimal number +
+    // period — folded into its own paragraph, not a separate heading, and
+    // that paragraph is never centered/all-caps (only top-level headings are).
+    expect(xml).not.toContain('<w:t xml:space="preserve">Prior Work</w:t>')
+    const subsection = paragraphContaining(xml, '1.1 Prior Work.')
+    expect(subsection).toMatch(/<w:b\/><w:bCs\/><\/w:rPr><w:t xml:space="preserve">1\.1 Prior Work\. <\/w:t>/)
+    expect(subsection).not.toContain('w:jc')
+    expect(subsection).not.toContain('w:caps')
+    expect(subsection).toContain('Subsection body text.')
+
+    // Ordinary paragraphs get a first-line indent (0.5in == 720 twips)...
+    expect(paragraphContaining(xml, 'Root-level intro paragraph.')).toContain('<w:ind w:firstLine="720"/>')
+    expect(paragraphContaining(xml, 'Background intro paragraph.')).toContain('<w:ind w:firstLine="720"/>')
+    // ...except the one a subsection's own run-in lead was folded into.
+    expect(subsection).not.toContain('w:firstLine')
+
+    // Author name: centered.
+    expect(paragraphContaining(xml, 'Jane Q. Author')).toContain('<w:jc w:val="center"/>')
   })
 })

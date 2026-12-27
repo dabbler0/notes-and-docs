@@ -296,7 +296,32 @@ export function ExportDialog({ essay, nodeMap, doc, onClose }: { essay: Essay; n
         ul.print-references-list li { margin: 0 0 0.35em 1.6em; text-indent: -1.6em; }
         ol.print-references-list { padding-left: 1.8em; }
         ol.print-references-list li { margin: 0 0 0.35em; }
-        ${mathlikeMode ? "h2 { text-align: center; font-variant: small-caps; letter-spacing: 0.04em; }" : ''}
+        ${
+          mathlikeMode
+            ? `
+          /* amsart-style top-level headings (the title and a root-level
+             \\section, "References" included — a plain h2 tag selector
+             already reaches it, see referencesHtml's own doc comment):
+             centered, true upper-case (not the small-caps look the
+             manuscript/handout running header already uses elsewhere),
+             and reset to the body's own font-size rather than a browser's
+             default, much larger h1/h2 sizing. applyMathlikeHeadings'
+             own run-in \\subsection treatment already leaves h3-h6 at
+             body size/weight with no separate CSS needed here. */
+          h1, h2 { text-align: center; text-transform: uppercase; font-size: 1em; }
+          h2 { letter-spacing: 0.04em; }
+          .print-author { text-align: center; }
+          /* \\section/\\subsection both suppress the following paragraph's
+             first-line indent in real LaTeX — applyMathlikeHeadings marks
+             that paragraph .mathlike-lead for exactly this; a root-level
+             section's own next paragraph is a separate, later element
+             (the heading itself isn't folded into it), so it keeps the
+             indent like any other paragraph. */
+          p { text-indent: 0.5in; }
+          .print-author, .print-venue, .print-date, .print-abstract p, p.mathlike-lead { text-indent: 0; }
+        `
+            : ''
+        }
         ${substack ? 'hr { display: none; }' : ''}
       `
 

@@ -1,15 +1,21 @@
 /**
- * Turns an essay into a `.docx` file, formatted as closely as a plain
- * `.docx` can get to "Manuscript" print mode (`ExportDialog.tsx`'s own
- * double-spaced, footnote-citation PDF export): same Times New Roman
- * 12pt body / 10pt footnotes (`MANUSCRIPT.*`, below — Word's own default
- * body font is nowhere close, and the page-count parity this feature is
- * explicitly for depends on getting these two sizes right, not just
- * "a serif font"), same 1in margins, same double line-spacing, the same
- * footnote-placed, author-year citations plus a References list in
- * whichever `BibliographyStyle` is already selected, and the same
- * numbered-heading/title-rule treatment `addPrintChrome` already gives
- * the PDF path.
+ * Turns an essay into a `.docx` file, formatted to read like a real,
+ * 12pt/1in-margin/double-spaced `amsart` LaTeX article: "Manuscript" print
+ * mode's own typography (`ExportDialog.tsx`'s double-spaced, footnote-
+ * citation PDF export — same Times New Roman 12pt body / 10pt footnotes,
+ * `MANUSCRIPT.*` below; Word's own default body font is nowhere close, and
+ * the page-count parity this feature is explicitly for depends on getting
+ * these two sizes right, not just "a serif font"), same 1in margins, same
+ * double line-spacing, the same footnote-placed, author-year citations
+ * plus a References list in whichever `BibliographyStyle` is already
+ * selected — combined with "Mathlike" mode's own heading/section
+ * treatment (`applyMathlikeHeadings`): the title, a root-level `\section`,
+ * and "References" are centered, all-caps, and body-size rather than a
+ * bigger heading font (`HEADING_SIZE_HALF_PT`'s own doc comment); a
+ * subsection becomes a bold run-in lead folded into its own paragraph,
+ * full decimal number and period included, with no separate heading
+ * element or extra spacing; and ordinary paragraphs get a first-line
+ * indent, except the one a subsection's own run-in lead was folded into.
  *
  * Deliberately reuses that *exact* PDF pipeline rather than walking the
  * essay's own document model a third time (LaTeX export already does it
@@ -21,11 +27,12 @@
  * following whatever citation settings happen to be selected for the
  * *other* formats), through `markdownToHtml`/`addPrintChrome`/
  * `moveFootnoteCitationsPastPeriod`/`ensureCitationSpacing`/
- * `addAuthorAttribution`/`pmReferencesHtml` exactly as `exportPdf` already
- * calls them. What's left for this module is turning *that* already-built
- * HTML into `docx` library calls — one well-scoped problem (a DOM walk)
- * instead of three different "what does the document actually say"
- * implementations to keep in sync.
+ * `addAuthorAttribution`/`pmReferencesHtml`/`applyMathlikeHeadings` exactly
+ * as `exportPdf` already calls them for its own "Mathlike" mode. What's
+ * left for this module is turning *that* already-built HTML into `docx`
+ * library calls — one well-scoped problem (a DOM walk) instead of three
+ * different "what does the document actually say" implementations to
+ * keep in sync.
  *
  * Equations: see `docxMath.ts`'s own doc comment — rasterized (as an
  * embedded SVG, with a plain-text PNG fallback) rather than converted to
@@ -53,6 +60,7 @@ import {
 import {
   addAuthorAttribution,
   addPrintChrome,
+  applyMathlikeHeadings,
   collectUsedSourceIds,
   citedSources,
   essayToMarkdown,
@@ -79,13 +87,27 @@ const MANUSCRIPT = {
   smallSizeHalfPt: 22, // 12pt * 0.92, rounded — the abstract/venue/date lines' own smaller size (`.print-abstract/.print-venue/.print-date{font-size:0.92em}`)
 }
 
-/** Approximate unstyled-browser heading sizes (`em`s of the 12pt body size) — manuscript mode's own CSS never sets an explicit heading font-size, only family/weight/margin, so what a plain `<h1>`…`<h6>` renders at by browser default *is* "manuscript heading size." Half-points, same unit as `MANUSCRIPT.bodySizeHalfPt`. */
-const HEADING_SIZE_HALF_PT = [48, 36, 28, 24, 20, 16] // h1..h6 — 2em, 1.5em, 1.17em, 1em, 0.83em, 0.67em of 12pt
+/**
+ * Heading sizes, in half-points (same unit as `MANUSCRIPT.bodySizeHalfPt`).
+ * The title (h1) and a root-level `\section` (h2 — "References" included,
+ * see `convertReferencesSection`) are deliberately the *same* size as body
+ * text, not a browser-default-sized heading — an `amsart` article's own
+ * `\maketitle`/`\section` read that way (bold/centered/caps carries the
+ * emphasis, not a bigger font), and `ExportDialog.tsx`'s own mathlike print
+ * CSS makes the same choice (`h1, h2 { font-size: 1em; }`) for the PDF
+ * path. h3-h6 never actually reach `headingDefaults` any more — every
+ * subsection becomes a same-size bold run-in via `applyMathlikeHeadings`
+ * before the DOM walk even starts — so these are dead weight kept only so
+ * a stray, deeper-than-expected heading degrades to *something* reasonable
+ * rather than a crash.
+ */
+const HEADING_SIZE_HALF_PT = [24, 24, 28, 24, 20, 16] // h1, h2 == MANUSCRIPT.bodySizeHalfPt; h3-h6 unused, see above
 
 const PAGE_MARGIN_TWIPS = convertInchesToTwip(1)
 const ABSTRACT_INDENT_TWIPS = convertInchesToTwip(0.5) // approximates manuscript CSS's own `.print-abstract{margin:0 8%}` at a US Letter page's own 6.5in text width
 const BLOCKQUOTE_INDENT_TWIPS = convertInchesToTwip(0.4)
 const LIST_HANGING_INDENT_TWIPS = convertInchesToTwip(0.3)
+const PARAGRAPH_FIRST_LINE_INDENT_TWIPS = convertInchesToTwip(0.5) // amsart's own \parindent-ish first-line indent on ordinary body paragraphs
 
 export interface DocxAuthorOptions {
   name: string
@@ -126,6 +148,12 @@ function buildManuscriptBodyHtml(essay: Essay, nodeMap: Map<string, EssayNode> |
   bodyHtml = ensureCitationSpacing(bodyHtml)
   if (opts.author?.name) bodyHtml = addAuthorAttribution(bodyHtml, opts.author.name, { authorNote: opts.author.authorNote, affiliation: opts.author.affiliation, venue: opts.author.venue, date: opts.author.date })
   bodyHtml += doc ? pmReferencesHtml(doc, sources, opts.bibliographyStyle, false, { includeUrlWhenDoi: opts.includeUrlWhenDoi }) : referencesHtml(nodeMap!, sources, opts.bibliographyStyle, false, { includeUrlWhenDoi: opts.includeUrlWhenDoi })
+  // Mathlike PDF mode's own `\subsection`-style treatment (ExportDialog.tsx),
+  // reused here too — a root-level `\section` already gets its own
+  // centered-all-caps styling directly in this module's own heading/run
+  // defaults below, so the combination of the two matches a real `amsart`
+  // article's own heading hierarchy, not just Manuscript's typography.
+  bodyHtml = applyMathlikeHeadings(bodyHtml)
   return bodyHtml
 }
 
@@ -151,21 +179,26 @@ interface WalkCtx {
   /** Bumped once per top-level list, so two separate `<ul>`/`<ol>`s elsewhere in the document don't look like one continuous list (not that numbering visibly depends on this — see `convertList`'s own doc comment — just kept for a future real Word-numbering implementation to have an obvious place to hang per-list state off of). */
   listCounter: { next: number }
   /**
-   * Direct (inline) font/size to stamp on every `TextRun` built while this
-   * context is active, instead of leaving them to inherit a named style.
-   * Only `children2` (footnote content) sets this today. It exists because
-   * a real footnote's own paragraphs/runs, as `docx`/real Word write them,
-   * carry no explicit `w:pStyle`/`w:rStyle` reference at all — relying
-   * entirely on a reader resolving unstyled content inside `footnotes.xml`
-   * against the "FootnoteText"/"FootnoteTextChar" style *implicitly*, a
-   * real but easy-to-miss OOXML convention (spec'd for the footnotes/
-   * endnotes parts specifically, unlike the document body's own implicit
-   * "Normal"). Word and LibreOffice both honor it; Google Docs' own
-   * importer is not confirmed to — direct run-level formatting sidesteps
-   * the question entirely rather than betting the footnote's own font
-   * size/line-spacing on any particular importer's style resolution.
+   * Direct (inline) font/size/all-caps to stamp on every `TextRun` built
+   * while this context is active, instead of leaving them to inherit a
+   * named style. `children2` (footnote content) sets this for the same
+   * reason explained there: a real footnote's own paragraphs/runs, as
+   * `docx`/real Word write them, carry no explicit `w:pStyle`/`w:rStyle`
+   * reference at all — relying entirely on a reader resolving unstyled
+   * content inside `footnotes.xml` against the "FootnoteText"/
+   * "FootnoteTextChar" style *implicitly*, a real but easy-to-miss OOXML
+   * convention (spec'd for the footnotes/endnotes parts specifically,
+   * unlike the document body's own implicit "Normal"). Word and
+   * LibreOffice both honor it; Google Docs' own importer is not confirmed
+   * to — direct run-level formatting sidesteps the question entirely
+   * rather than betting the footnote's own font size/line-spacing on any
+   * particular importer's style resolution. `convertBlocks`/
+   * `convertReferencesSection` set it too, for a root-level `\section`/
+   * the title/"References" (`allCaps: true`, body-size `size`) — same
+   * belt-and-suspenders reasoning on top of this module's own named
+   * `heading1`/`heading2` style definitions (below), not just `size`/`font`.
    */
-  textRunDefaults?: { font: string; size: number }
+  textRunDefaults?: { font: string; size: number; allCaps?: boolean }
 }
 
 const PT_TO_PX = 96 / 72
@@ -204,6 +237,7 @@ async function convertInline(node: Node, marks: InlineMarks, ctx: WalkCtx): Prom
       underline: marks.underline ? {} : undefined,
       font: ctx.textRunDefaults?.font,
       size: ctx.textRunDefaults?.size,
+      allCaps: ctx.textRunDefaults?.allCaps,
     }
     return [new TextRun(run)]
   }
@@ -218,12 +252,17 @@ async function convertInline(node: Node, marks: InlineMarks, ctx: WalkCtx): Prom
   if (tag === 'strong' || tag === 'b') return children({ ...marks, bold: true })
   if (tag === 'em' || tag === 'i') return children({ ...marks, italics: true })
   if (tag === 'u') return children({ ...marks, underline: true })
-  if (tag === 'br') return [new TextRun({ text: '', break: 1, font: ctx.textRunDefaults?.font, size: ctx.textRunDefaults?.size })]
+  if (tag === 'br') return [new TextRun({ text: '', break: 1, font: ctx.textRunDefaults?.font, size: ctx.textRunDefaults?.size, allCaps: ctx.textRunDefaults?.allCaps })]
   if (tag === 'a') {
     const href = el.getAttribute('href')
     const inner = await children(marks)
     if (!href) return inner
-    return [new ExternalHyperlink({ link: href, children: inner.length ? inner : [new TextRun({ text: href, font: ctx.textRunDefaults?.font, size: ctx.textRunDefaults?.size })] })]
+    return [
+      new ExternalHyperlink({
+        link: href,
+        children: inner.length ? inner : [new TextRun({ text: href, font: ctx.textRunDefaults?.font, size: ctx.textRunDefaults?.size, allCaps: ctx.textRunDefaults?.allCaps })],
+      }),
+    ]
   }
   if (tag === 'sup' && el.classList.contains('print-footnote-ref')) {
     const a = el.querySelector('a[href^="#fn-"]')
@@ -273,8 +312,13 @@ async function children2(li: Element, ctx: WalkCtx): Promise<ParagraphChild[]> {
 
 function headingParagraph(level: number, children: ParagraphChild[], withRuleBorder: boolean): Paragraph {
   const headingLevels = [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3, HeadingLevel.HEADING_4, HeadingLevel.HEADING_5, HeadingLevel.HEADING_6]
+  // Centered directly on the paragraph too, not just via the named
+  // heading1/heading2 style below — belt and suspenders, same reasoning as
+  // `WalkCtx.textRunDefaults`'s own doc comment for footnotes: direct
+  // formatting doesn't depend on a reader resolving a named style at all.
   return new Paragraph({
     heading: headingLevels[Math.min(level, 6) - 1],
+    alignment: level <= 2 ? AlignmentType.CENTER : undefined,
     children,
     border: withRuleBorder ? { bottom: { style: BorderStyle.SINGLE, size: level === 1 ? 32 : 8, color: level === 1 ? '1A1A1A' : 'BBBBBB', space: 8 } } : undefined,
   })
@@ -334,8 +378,16 @@ async function convertBlocks(body: Element, ctx: WalkCtx): Promise<(Paragraph | 
       const level = Number(tag[1])
       const next = children[i + 1]
       const hasRule = !!next && next.tagName.toLowerCase() === 'hr' && (next.classList.contains('print-title-rule') || next.classList.contains('print-section-rule'))
+      // The title (h1) and a root-level `\section` (h2) — "References"
+      // included, via its own separate `convertReferencesSection` — are
+      // all-caps at body size, not whatever size/case their own text
+      // content happens to already be; h3+ never reach this branch at all
+      // any more (`applyMathlikeHeadings` already folded them into a plain
+      // bold run-in paragraph before this walk started).
+      const isTopLevel = level <= 2
+      const headingCtx: WalkCtx = isTopLevel ? { ...ctx, textRunDefaults: { font: MANUSCRIPT.font, size: MANUSCRIPT.bodySizeHalfPt, allCaps: true } } : ctx
       const inline: ParagraphChild[] = []
-      for (const child of Array.from(el.childNodes)) inline.push(...(await convertInline(child, {}, ctx)))
+      for (const child of Array.from(el.childNodes)) inline.push(...(await convertInline(child, {}, headingCtx)))
       out.push(headingParagraph(level, inline, hasRule))
       if (hasRule) i++ // the <hr> itself became that heading's own border — skip it as a separate node
       continue
@@ -344,10 +396,24 @@ async function convertBlocks(body: Element, ctx: WalkCtx): Promise<(Paragraph | 
     if (tag === 'p') {
       const isMeta = el.classList.contains('print-author') || el.classList.contains('print-venue') || el.classList.contains('print-date')
       const isSmall = el.classList.contains('print-venue') || el.classList.contains('print-date')
+      const isAuthor = el.classList.contains('print-author')
+      // `applyMathlikeHeadings` marks the paragraph a `\subsection`-style
+      // run-in lead got folded into with this class — real `amsart`
+      // suppresses that paragraph's first-line indent the same way it
+      // does right after a `\section` itself, so every *other* ordinary
+      // paragraph gets the indent and this one specifically doesn't.
+      const isLead = el.classList.contains('mathlike-lead')
       const metaCtx: WalkCtx = isSmall ? { ...ctx, equationFontSizePx: halfPtToPx(MANUSCRIPT.smallSizeHalfPt) } : ctx
       const inline: ParagraphChild[] = []
       for (const child of Array.from(el.childNodes)) inline.push(...(await convertInline(child, { italics: isMeta || undefined }, metaCtx)))
-      out.push(new Paragraph({ children: inline, run: isSmall ? { size: MANUSCRIPT.smallSizeHalfPt } : undefined }))
+      out.push(
+        new Paragraph({
+          alignment: isAuthor ? AlignmentType.CENTER : undefined,
+          indent: isMeta || isLead ? undefined : { firstLine: PARAGRAPH_FIRST_LINE_INDENT_TWIPS },
+          children: inline,
+          run: isSmall ? { size: MANUSCRIPT.smallSizeHalfPt } : undefined,
+        }),
+      )
       continue
     }
     if (tag === 'blockquote') {
@@ -401,8 +467,13 @@ async function convertBlocks(body: Element, ctx: WalkCtx): Promise<(Paragraph | 
 async function convertReferencesSection(headingEl: Element, listEl: Element, ctx: WalkCtx): Promise<(Paragraph | Table)[]> {
   const out: (Paragraph | Table)[] = []
   const headingChildren: ParagraphChild[] = []
-  for (const child of Array.from(headingEl.childNodes)) headingChildren.push(...(await convertInline(child, {}, ctx)))
-  out.push(new Paragraph({ heading: HeadingLevel.HEADING_2, children: headingChildren }))
+  // "References" is a root-level heading same as any numbered `\section`
+  // (see `HEADING_SIZE_HALF_PT`'s own doc comment) — same centered,
+  // all-caps, body-size treatment, direct-formatting belt-and-suspenders
+  // included.
+  const headingCtx: WalkCtx = { ...ctx, textRunDefaults: { font: MANUSCRIPT.font, size: MANUSCRIPT.bodySizeHalfPt, allCaps: true } }
+  for (const child of Array.from(headingEl.childNodes)) headingChildren.push(...(await convertInline(child, {}, headingCtx)))
+  out.push(new Paragraph({ heading: HeadingLevel.HEADING_2, alignment: AlignmentType.CENTER, children: headingChildren }))
   const refCtx: WalkCtx = { ...ctx, equationFontSizePx: halfPtToPx(MANUSCRIPT.smallSizeHalfPt) }
   for (const li of Array.from(listEl.children)) {
     if (li.tagName.toLowerCase() !== 'li') continue
@@ -433,14 +504,22 @@ export async function essayToDocxBlob(essay: Essay, nodeMap: Map<string, EssayNo
   const children = await convertBlocks(parsed.body, ctx)
   if (refHeading && refList) children.push(...(await convertReferencesSection(refHeading, refList, ctx)))
 
-  const headingDefaults = (sizeHalfPt: number) => ({ run: { font: MANUSCRIPT.font, bold: true, size: sizeHalfPt }, paragraph: { spacing: { before: 240, after: 120, line: MANUSCRIPT.bodyLine, lineRule: 'auto' as const } } })
+  const headingDefaults = (sizeHalfPt: number, opts: { centered?: boolean; allCaps?: boolean } = {}) => ({
+    run: { font: MANUSCRIPT.font, bold: true, size: sizeHalfPt, allCaps: opts.allCaps || undefined },
+    paragraph: { alignment: opts.centered ? AlignmentType.CENTER : undefined, spacing: { before: 240, after: 120, line: MANUSCRIPT.bodyLine, lineRule: 'auto' as const } },
+  })
 
   const document = new Document({
     styles: {
       default: {
         document: { run: { font: MANUSCRIPT.font, size: MANUSCRIPT.bodySizeHalfPt }, paragraph: { spacing: { line: MANUSCRIPT.bodyLine, lineRule: 'auto', after: 0 } } },
-        heading1: headingDefaults(HEADING_SIZE_HALF_PT[0]),
-        heading2: headingDefaults(HEADING_SIZE_HALF_PT[1]),
+        // Title (h1) and a root-level `\section`/"References" (h2) are
+        // centered, all-caps, body-size — see `HEADING_SIZE_HALF_PT`'s own
+        // doc comment for why. `headingParagraph`/`convertReferencesSection`
+        // also stamp alignment and `WalkCtx.textRunDefaults` directly on
+        // top of these (same belt-and-suspenders reasoning as footnotes).
+        heading1: headingDefaults(HEADING_SIZE_HALF_PT[0], { centered: true, allCaps: true }),
+        heading2: headingDefaults(HEADING_SIZE_HALF_PT[1], { centered: true, allCaps: true }),
         heading3: headingDefaults(HEADING_SIZE_HALF_PT[2]),
         heading4: headingDefaults(HEADING_SIZE_HALF_PT[3]),
         heading5: headingDefaults(HEADING_SIZE_HALF_PT[4]),

@@ -1106,7 +1106,7 @@ describe('applyMathlikeHeadings', () => {
     const html = addPrintChrome(markdownToHtml(essayToMarkdown(makeEssay('root'), new Map([['root', root], ['a', a], ['a1', a1]]))))
     const folded = applyMathlikeHeadings(html)
     expect(folded).not.toContain('<h3>')
-    expect(folded).toContain('<p><strong>1.1 Prior Work. </strong>Some discussion.</p>')
+    expect(folded).toContain('<p class="mathlike-lead"><strong>1.1 Prior Work. </strong>Some discussion.</p>')
     // The root-level section heading itself is left alone — that one's a pure-CSS treatment.
     expect(folded).toContain('<h2>1 Background</h2>')
   })
@@ -1119,7 +1119,7 @@ describe('applyMathlikeHeadings', () => {
     const html = addPrintChrome(markdownToHtml(essayToMarkdown(makeEssay('r2'), new Map([['r2', essayRoot], ['p', parent], ['a', a]]))))
     const folded = applyMathlikeHeadings(html)
     expect(folded).not.toContain('<h3>')
-    expect(folded).toContain('<p><strong>1.1 Empty Subsection. </strong></p>')
+    expect(folded).toContain('<p class="mathlike-lead"><strong>1.1 Empty Subsection. </strong></p>')
   })
 
   it('leaves a title already ending in a period alone rather than doubling it', () => {

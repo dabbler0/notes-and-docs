@@ -1073,16 +1073,23 @@ function renderAbstractSection(doc: Document, heading: Element): void {
 
 /**
  * "Mathlike" print mode's own subsection rendering (`ExportDialog`'s
- * `printMode === 'mathlike'`) — every `<h3>` or deeper (root-level
- * `<h2>`s are left alone; that's a pure-CSS treatment, centered
- * small-caps, see the print CSS itself) becomes a bold run-in lead
- * folded into its own first paragraph, numbering and all (run *after*
- * `addPrintChrome`, so `heading.textContent` already carries the "2.1 "
- * prefix it prepended), the same "Section N.M. " + no paragraph break
- * shape `amsart`'s own `\subsection` uses — rather than a separate block
- * heading sitting above a new paragraph. Must run after `addPrintChrome`
- * for the numbering to already be in place; doesn't touch the abstract
- * (never an `<h3>+`) or anything `addPrintChrome` already folded away.
+ * `printMode === 'mathlike'`, and `docxExport.ts`'s own single docx
+ * export) — every `<h3>` or deeper (root-level `<h2>`s are left alone;
+ * those get their own centered-all-caps treatment elsewhere — the print
+ * CSS itself for the PDF path, `docxExport.ts`'s own heading styles for
+ * docx) becomes a bold run-in lead folded into its own first paragraph,
+ * numbering and all (run *after* `addPrintChrome`, so `heading.textContent`
+ * already carries the "2.1 " prefix it prepended), the same "Section N.M. "
+ * + no paragraph break shape `amsart`'s own `\subsection` uses — rather
+ * than a separate block heading sitting above a new paragraph. That
+ * paragraph is marked `.mathlike-lead` (whether it already existed or was
+ * created fresh here) so a reader (the print CSS's own first-line-indent
+ * rule, `docxExport.ts`'s own indent check) can tell it apart from an
+ * ordinary paragraph — `amsart`'s own `\subsection` suppresses the
+ * following paragraph's first-line indent the same way a `\section`
+ * itself does. Must run after `addPrintChrome` for the numbering to
+ * already be in place; doesn't touch the abstract (never an `<h3>+`) or
+ * anything `addPrintChrome` already folded away.
  */
 export function applyMathlikeHeadings(bodyHtml: string): string {
   const doc = new DOMParser().parseFromString(bodyHtml, 'text/html')
@@ -1099,9 +1106,11 @@ export function applyMathlikeHeadings(bodyHtml: string): string {
     const firstPara = content.find((el) => el.tagName === 'P')
     if (firstPara) {
       firstPara.prepend(label)
+      firstPara.classList.add('mathlike-lead')
       heading.remove()
     } else {
       const p = doc.createElement('p')
+      p.className = 'mathlike-lead'
       p.appendChild(label)
       heading.replaceWith(p)
     }
