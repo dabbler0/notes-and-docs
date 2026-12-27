@@ -1,21 +1,28 @@
 /**
  * Decoding support for LaTeX's own escaped-diacritic commands — `\'e`,
  * `\"{u}`, `\v{s}`, `\c{c}`, `\ss`, `\o`, ... — into the real, precomposed
- * Unicode character each one stands for ("é", "ü", "š", "ç", "ß", "ø", ...).
- * Deliberately narrow, same spirit as `latexImport.ts`'s own doc comment:
- * covers the common Latin-diacritic commands a real paper's author names/
- * titles/BibTeX entries actually use, not the whole of LaTeX's accent
- * machinery (no `\t{}` tie-accent, no stacking two accents on one letter,
- * no accenting anything but a single base letter or `\i`/`\j`).
+ * Unicode character each one stands for ("é", "ü", "š", "ç", "ß", "ø", ...),
+ * and for stripping the bare `{`/`}` grouping braces a `.bib` file's own
+ * fields routinely use for case-protection ("{IBM}", or wrapping an
+ * accent command itself: "M{\"u}ller") — invisible in real BibTeX/LaTeX
+ * output, so stripped here too rather than showing up as stray literal
+ * braces around an otherwise-correctly-decoded name. Deliberately narrow,
+ * same spirit as `latexImport.ts`'s own doc comment: covers the common
+ * Latin-diacritic commands a real paper's author names/titles/BibTeX
+ * entries actually use, not the whole of LaTeX's accent machinery (no
+ * `\t{}` tie-accent, no stacking two accents on one letter, no accenting
+ * anything but a single base letter or `\i`/`\j`).
  *
  * Shared by two very different callers: `latexImport.ts`'s own
  * character-by-character LaTeX-to-HTML walk (via `tryDecodeAccent`/
  * `NO_ARG_LETTER_COMMANDS`, matching starting at one specific backslash
  * and reporting how far it consumed, so the walk's own index can resume
- * correctly, right alongside every other command it recognizes) and
+ * correctly, right alongside every other command it recognizes — that
+ * walk already has its own, separate bare-brace handling, since a brace
+ * there can also open a recognized command's own argument) and
  * `bibtex.ts`'s `decodedFields` (via `decodeLatexDiacritics`, a simpler
  * whole-string pass for a flat BibTeX field value, which never has any
- * *other* LaTeX markup competing for the same backslash the way
+ * *other* LaTeX markup competing for the same backslash/brace the way
  * free-flowing document prose does).
  */
 
@@ -111,24 +118,46 @@ export function tryDecodeAccent(accentChar: string, text: string, afterAccentCha
 
 /**
  * Decodes every LaTeX-escaped diacritic in a flat piece of text — a
- * BibTeX field value, say — leaving everything else untouched, including
- * a backslash sequence this module doesn't recognize at all (copied
- * through exactly as it was, not stripped). Unlike `latexImport.ts`'s own
- * character-by-character walk, there's no *other* LaTeX markup competing
- * for the same backslash here — a bibliography field is just text — so
- * this can afford a simpler self-contained scan rather than a full
- * tokenizer shared with everything else `convertInline` recognizes.
+ * BibTeX field value, say — and drops every *bare* (unescaped) `{`/`}`
+ * grouping brace, the convention a `.bib` file uses to protect a run of
+ * text from a bibliography style's own case-folding ("{IBM}", "{E}instein",
+ * or, routinely, wrapping an accent command itself: "M{\"u}ller") —
+ * invisible in real BibTeX/LaTeX output, so left out of this decoded
+ * plain-text form too, rather than showing up as stray literal braces.
+ * An *escaped* brace (`\{`/`\}`) is a different, genuine thing — a literal
+ * brace character the field's own author meant to show — and decodes to
+ * exactly that. Any other backslash sequence this module doesn't
+ * recognize at all is copied through exactly as it was, not stripped.
+ * Unlike `latexImport.ts`'s own character-by-character walk (which
+ * already handles a bare brace the same way, among everything else it
+ * recognizes), there's no *other* LaTeX markup competing for the same
+ * backslash/brace here — a bibliography field is just text — so this can
+ * afford a simpler self-contained scan rather than a full tokenizer.
  */
 export function decodeLatexDiacritics(text: string): string {
   let out = ''
   let i = 0
   while (i < text.length) {
-    if (text[i] !== '\\') {
-      out += text[i]
+    const c = text[i]
+    if (c === '{' || c === '}') {
+      // A bare grouping/case-protection brace — not meant to be visible
+      // at all; everything it wraps stays, just not the brace itself.
+      i++
+      continue
+    }
+    if (c !== '\\') {
+      out += c
       i++
       continue
     }
     const next = text[i + 1]
+    if (next === '{' || next === '}') {
+      // An escaped brace — a literal `{`/`}` character, unlike the bare,
+      // invisible grouping brace just above.
+      out += next
+      i += 2
+      continue
+    }
     if (next === undefined || !/[A-Za-z]/.test(next)) {
       // Not a command word at all — one punctuation character right after
       // the backslash. Most often a LaTeX accent (\'e, \"u, ...).
@@ -138,7 +167,7 @@ export function decodeLatexDiacritics(text: string): string {
         i = decoded.end
         continue
       }
-      out += text[i]
+      out += c
       i++
       continue
     }
@@ -163,7 +192,7 @@ export function decodeLatexDiacritics(text: string): string {
     }
     // Not a recognized diacritic escape — copy the backslash through as
     // literal text and keep scanning from the very next character.
-    out += text[i]
+    out += c
     i++
   }
   return out

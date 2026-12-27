@@ -39,13 +39,28 @@ describe('decodeLatexDiacritics', () => {
     expect(decodeLatexDiacritics('\\L')).toBe('Ł')
   })
 
-  it('leaves an unrecognized backslash sequence untouched', () => {
-    expect(decodeLatexDiacritics('\\textbf{x}')).toBe('\\textbf{x}')
+  it('leaves an unrecognized command name untouched, but still strips its own braces as bare grouping ones', () => {
+    expect(decodeLatexDiacritics('\\textbf{x}')).toBe('\\textbfx')
     expect(decodeLatexDiacritics('50\\% done')).toBe('50\\% done')
   })
 
-  it('leaves plain text with no backslashes untouched', () => {
+  it('leaves plain text with no backslashes or braces untouched', () => {
     expect(decodeLatexDiacritics('Just plain text.')).toBe('Just plain text.')
+  })
+
+  it('drops a bare (unescaped) grouping/case-protection brace entirely, keeping its own content', () => {
+    expect(decodeLatexDiacritics('The {IBM} Corporation')).toBe('The IBM Corporation')
+    expect(decodeLatexDiacritics('{E}instein')).toBe('Einstein')
+    expect(decodeLatexDiacritics('{{Nested}}')).toBe('Nested')
+  })
+
+  it('decodes a diacritic command wrapped in its own extra protective brace — the common "M{\\"u}ller" BibTeX convention', () => {
+    expect(decodeLatexDiacritics('M{\\"u}ller')).toBe('Müller')
+    expect(decodeLatexDiacritics("{\\'E}tude")).toBe('Étude')
+  })
+
+  it('keeps an escaped brace (\\{/\\}) as a real, literal brace character — unlike a bare one, this is not grouping', () => {
+    expect(decodeLatexDiacritics('a set \\{1, 2, 3\\}')).toBe('a set {1, 2, 3}')
   })
 })
 
