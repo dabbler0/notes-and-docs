@@ -348,4 +348,40 @@ Conclusion text.
     expect(result.title).toBe('Café Culture')
     expect(result.authorNote).toBe('Thanks to Üwe Müller.')
   })
+
+  it('converts \\begin{itemize}/\\begin{enumerate} into <ul>/<ol>, one <li> per \\item', () => {
+    const tex = '\\begin{document}\n\\begin{itemize}\n\\item First point.\n\\item Second point.\n\\end{itemize}\n\\begin{enumerate}\n\\item One.\n\\item Two.\n\\end{enumerate}\n\\end{document}'
+    const result = parseLatexDocument(tex, empty, 'fallback')
+    expect(result.root.html).toContain('<ul><li>First point.</li><li>Second point.</li></ul>')
+    expect(result.root.html).toContain('<ol><li>One.</li><li>Two.</li></ol>')
+  })
+
+  it('converts inline markup and citations inside a list item, same as an ordinary paragraph', () => {
+    const smith = makeSource('s1', 'smith2020', { author: 'John Smith', year: '2020', title: 'A Study' })
+    const byKey = new Map([['smith2020', smith]])
+    const tex = '\\begin{document}\n\\begin{itemize}\n\\item This is \\textbf{bold} and cites \\citet{smith2020}.\n\\end{itemize}\n\\end{document}'
+    const result = parseLatexDocument(tex, byKey, 'fallback')
+    expect(result.root.html).toContain('<li>This is <b>bold</b> and cites')
+    expect(result.root.html).toContain('data-source-id="s1"')
+  })
+
+  it('drops an \\item\'s own optional [Custom Label] argument rather than leaving it in the item text', () => {
+    const tex = '\\begin{document}\n\\begin{itemize}\n\\item[*] Starred point.\n\\end{itemize}\n\\end{document}'
+    const result = parseLatexDocument(tex, empty, 'fallback')
+    expect(result.root.html).toContain('<li>Starred point.</li>')
+    expect(result.root.html).not.toContain('[*]')
+  })
+
+  it('nests a list inside a list item as a direct sibling <ul>/<ol>, not wrapped in a <p>', () => {
+    const tex =
+      '\\begin{document}\n\\begin{itemize}\n\\item Outer one.\n\\item Outer two.\n\\begin{itemize}\n\\item Inner a.\n\\item Inner b.\n\\end{itemize}\n\\end{itemize}\n\\end{document}'
+    const result = parseLatexDocument(tex, empty, 'fallback')
+    expect(result.root.html).toContain('<li>Outer two.<ul><li>Inner a.</li><li>Inner b.</li></ul></li>')
+  })
+
+  it('treats a blank line between \\item entries as ordinary whitespace, not a paragraph break', () => {
+    const tex = '\\begin{document}\n\\begin{itemize}\n\\item First.\n\n\\item Second.\n\\end{itemize}\n\\end{document}'
+    const result = parseLatexDocument(tex, empty, 'fallback')
+    expect(result.root.html).toContain('<ul><li>First.</li><li>Second.</li></ul>')
+  })
 })

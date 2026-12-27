@@ -570,19 +570,60 @@ function stripHtml(html: string): string {
   return div.textContent || ''
 }
 
-/** One `quote` environment or display-math block (`\[...\]`/`$$...$$`) found in running body text, in document order — the block-level constructs `convertBody` pulls out of the surrounding prose before splitting whatever's left into `<p>` paragraphs, the same way it's always done for `quote` alone. */
+/** One `quote`/`itemize`/`enumerate` environment or display-math block (`\[...\]`/`$$...$$`) found in running body text, in document order — the block-level constructs `convertBody` pulls out of the surrounding prose before splitting whatever's left into `<p>` paragraphs, the same way it's always done for `quote` alone. */
 interface BlockExtraction {
-  kind: 'quote' | 'math'
+  kind: 'quote' | 'math' | 'list'
   start: number
   end: number
   inner: string
+  /** Only set for `kind: 'list'` — which environment it was, so the caller knows `<ul>` vs `<ol>`. */
+  listEnv?: 'itemize' | 'enumerate'
 }
 
-/** Whichever of a `quote` environment, `\[...\]`, or `$$...$$` starts first in `text` — `\[...\]` and `$$...$$` are just two spellings of the same thing (LaTeX's own display-math environment), so both produce the same `kind: 'math'` extraction. */
+/**
+ * Finds the first `\begin{itemize}`/`\begin{enumerate}` in `text` and
+ * returns its own name, inner content, and span — tracking nesting depth
+ * across *both* environments together, unlike `findEnvironment` (whose
+ * own doc comment already flags this: "first occurrence, not nesting the
+ * same name"), which only finds the first following `\end{name}` and so
+ * can't tell a nested same-named (or cross-named — itemize inside
+ * enumerate, say) environment's own closing tag from the outer one's.
+ * Both of those nest routinely in a real document, unlike every other
+ * environment this file recognizes.
+ */
+function findListEnvironment(text: string): { env: 'itemize' | 'enumerate'; inner: string; start: number; end: number } | null {
+  const beginMatch = /\\begin\{(itemize|enumerate)\}/.exec(text)
+  if (!beginMatch) return null
+  const env = beginMatch[1] as 'itemize' | 'enumerate'
+  const contentStart = beginMatch.index + beginMatch[0].length
+  let depth = 1
+  let i = contentStart
+  while (i < text.length) {
+    const beginHere = /^\\begin\{(itemize|enumerate)\}/.exec(text.slice(i))
+    if (beginHere) {
+      depth++
+      i += beginHere[0].length
+      continue
+    }
+    const endHere = /^\\end\{(itemize|enumerate)\}/.exec(text.slice(i))
+    if (endHere) {
+      depth--
+      if (depth === 0) return { env, inner: text.slice(contentStart, i), start: beginMatch.index, end: i + endHere[0].length }
+      i += endHere[0].length
+      continue
+    }
+    i++
+  }
+  return null // unbalanced — no matching \end{} anywhere
+}
+
+/** Whichever of a `quote`/`itemize`/`enumerate` environment, `\[...\]`, or `$$...$$` starts first in `text` — `\[...\]` and `$$...$$` are just two spellings of the same thing (LaTeX's own display-math environment), so both produce the same `kind: 'math'` extraction. */
 function findNextBlockExtraction(text: string): BlockExtraction | null {
   const candidates: BlockExtraction[] = []
   const quoteEnv = findEnvironment(text, 'quote')
   if (quoteEnv) candidates.push({ kind: 'quote', start: quoteEnv.start, end: quoteEnv.end, inner: quoteEnv.inner })
+  const listEnv = findListEnvironment(text)
+  if (listEnv) candidates.push({ kind: 'list', listEnv: listEnv.env, start: listEnv.start, end: listEnv.end, inner: listEnv.inner })
   const bracketStart = text.indexOf('\\[')
   if (bracketStart !== -1) {
     const bracketEnd = text.indexOf('\\]', bracketStart + 2)
@@ -598,7 +639,74 @@ function findNextBlockExtraction(text: string): BlockExtraction | null {
   return candidates[0]
 }
 
-/** Splits on blank lines into `<p>` blocks, pulling out `quote` environments and display-math blocks as their own `<blockquote>`/`math-block` elements first (so a blank line *inside* either doesn't fragment it, and so a display equation never ends up nested inside a `<p>` it isn't part of). */
+/**
+ * Every top-level `\item`'s own content, split out of a list environment's
+ * raw inner text — an `\item` sitting inside a deeper-nested
+ * `\begin{...}...\end{...}` (most commonly a further-nested list) belongs
+ * to that inner environment, not this one, tracked the same way
+ * `findMatchingBrace` tracks brace depth, just for `\begin`/`\end` pairs
+ * instead. Text before the first `\item` (should only ever be whitespace
+ * in well-formed LaTeX) is silently dropped. An `\item`'s own optional
+ * `[Custom Label]` argument is read past and dropped too, the same
+ * simplification this file already makes for `\section[short]{Long
+ * title}` et al. (see `readBraceArg`'s own doc comment) — nothing here
+ * tries to recover a custom bullet/number from it.
+ */
+function splitListItems(inner: string): string[] {
+  const itemStarts: number[] = []
+  let depth = 0
+  for (let i = 0; i < inner.length; i++) {
+    if (inner.startsWith('\\begin{', i)) depth++
+    else if (inner.startsWith('\\end{', i)) depth--
+    else if (depth === 0 && inner.startsWith('\\item', i) && !/[A-Za-z]/.test(inner[i + 5] ?? '')) itemStarts.push(i)
+  }
+  return itemStarts.map((start, k) => {
+    const end = k + 1 < itemStarts.length ? itemStarts[k + 1] : inner.length
+    let itemText = inner.slice(start + '\\item'.length, end)
+    const leadingWs = /^\s*/.exec(itemText)![0].length
+    if (itemText[leadingWs] === '[') {
+      const close = itemText.indexOf(']', leadingWs)
+      if (close !== -1) itemText = itemText.slice(close + 1)
+    }
+    return itemText.trim()
+  })
+}
+
+/**
+ * One list item's own content — plain inline prose, same as any other
+ * inline run, except a further-nested `itemize`/`enumerate` inside it
+ * (the one block-level construct genuinely common inside a list item)
+ * becomes its own nested `<ul>`/`<ol>` sitting right alongside the prose,
+ * never wrapped in a `<p>`: `pmMigration.ts`'s own `listToPM` expects a
+ * `<li>`'s non-list children to be plain inline content directly, with a
+ * nested list as a sibling block, not a paragraph. A `quote`/display-math
+ * block nested inside a list item is a rarer shape this still doesn't
+ * handle — same "far less exact" scope as the rest of this file.
+ */
+function convertListItemBody(itemText: string, ctx: ConvertCtx): string {
+  let out = ''
+  let rest = itemText
+  for (;;) {
+    const found = findListEnvironment(rest)
+    if (!found) break
+    out += convertInline(rest.slice(0, found.start).trim(), ctx)
+    out += convertListEnvironment(found.env, found.inner, ctx)
+    rest = rest.slice(found.end)
+  }
+  out += convertInline(rest.trim(), ctx)
+  return out
+}
+
+/** `\begin{itemize}`/`\begin{enumerate}` -> `<ul>`/`<ol>`, one `<li>` per top-level `\item` (see `splitListItems`). */
+function convertListEnvironment(env: 'itemize' | 'enumerate', inner: string, ctx: ConvertCtx): string {
+  const tag = env === 'enumerate' ? 'ol' : 'ul'
+  const lis = splitListItems(inner)
+    .map((item) => `<li>${convertListItemBody(item, ctx)}</li>`)
+    .join('')
+  return `<${tag}>${lis}</${tag}>`
+}
+
+/** Splits on blank lines into `<p>` blocks, pulling out `quote`/`itemize`/`enumerate` environments and display-math blocks as their own `<blockquote>`/`<ul>`/`<ol>`/`math-block` elements first (so a blank line *inside* any of them doesn't fragment it, and so a display equation or list never ends up nested inside a `<p>` it isn't part of). */
 function convertBody(bodyText: string, ctx: ConvertCtx): string {
   const blocks: string[] = []
   let rest = bodyText
@@ -609,6 +717,8 @@ function convertBody(bodyText: string, ctx: ConvertCtx): string {
     for (const p of splitParagraphs(before)) blocks.push(`<p>${convertInline(p, ctx)}</p>`)
     if (found.kind === 'quote') {
       blocks.push(`<blockquote class="quote">${convertInline(found.inner.trim(), ctx)}</blockquote>`)
+    } else if (found.kind === 'list') {
+      blocks.push(convertListEnvironment(found.listEnv!, found.inner, ctx))
     } else {
       // Raw LaTeX source on `data-latex`, same as the inline case above —
       // never escaped/converted as prose, only HTML-attribute-escaped for

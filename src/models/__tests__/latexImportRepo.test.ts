@@ -139,4 +139,36 @@ describe('importLatexProject', () => {
     const doc = PMNode.fromJSON(schema, liveEssay.doc)
     expect(doc.textContent).toContain('Hello.')
   })
+
+  it('imports \\begin{itemize}/\\begin{enumerate} as real bullet_list/ordered_list nodes, nesting included', async () => {
+    const zip = new JSZip()
+    zip.file(
+      'main.tex',
+      '\\begin{document}\n\\begin{itemize}\n\\item First point.\n\\item Second point.\n\\begin{enumerate}\n\\item Nested one.\n\\item Nested two.\n\\end{enumerate}\n\\end{itemize}\n\\end{document}',
+    )
+    const blob = await zip.generateAsync({ type: 'blob' })
+    const summary = await importLatexProject(blob)
+    const doc = PMNode.fromJSON(schema, summary.essay.doc)
+
+    let bulletList: PMNode | null = null
+    let orderedList: PMNode | null = null
+    doc.descendants((n) => {
+      if (n.type.name === 'bullet_list' && !bulletList) bulletList = n
+      if (n.type.name === 'ordered_list' && !orderedList) orderedList = n
+    })
+    expect(bulletList).not.toBeNull()
+    expect(orderedList).not.toBeNull()
+    expect(bulletList!.textContent).toContain('First point.')
+    expect(bulletList!.textContent).toContain('Second point.')
+    expect(orderedList!.textContent).toContain('Nested one.')
+    expect(orderedList!.textContent).toContain('Nested two.')
+
+    // The nested ordered_list is a real descendant of the bullet_list's
+    // own second list_item, not a sibling at the top level.
+    let nestedInsideBulletList = false
+    bulletList!.descendants((n) => {
+      if (n === orderedList) nestedInsideBulletList = true
+    })
+    expect(nestedInsideBulletList).toBe(true)
+  })
 })
