@@ -73,12 +73,15 @@ export function EssayWorkspace({
   onBack,
   embedded = false,
   onOpenSlideshow,
+  onOpenSource,
 }: {
   essayId: string
   onBack: () => void
   embedded?: boolean
   /** Navigate to a newly-created slideshow — "Slideshow" button, below. Threaded through to a split-view pane's own nested `EssayWorkspace` too, so creating a slideshow from inside a split pane still navigates the whole view, not just that pane. */
   onOpenSlideshow?: (slideshowId: string) => void
+  /** "View in source" from a citation chip's own hover menu — threaded down into `PMEssayEditor`, and through to a split-view pane's own nested `EssayWorkspace` too, same as `onOpenSlideshow` above. Ultimately comes from `App.tsx`'s own cross-tab navigation state, since opening it means switching to the Sources tab. */
+  onOpenSource?: (sourceId: string, page?: number) => void
 }) {
   const [essay, setEssay] = useState<Essay | null>(null)
   const [essayTitle, setEssayTitle] = useState('')
@@ -653,6 +656,7 @@ export function EssayWorkspace({
               record={essay}
               sources={sources}
               onCiteShortcut={() => setShowCitation(true)}
+              onOpenSource={onOpenSource}
               editable={!commentMode}
               onViewReady={(view) => {
                 viewRef.current = view
@@ -668,7 +672,7 @@ export function EssayWorkspace({
         {splitTarget && (
           <div className="split-pane-shell">
             {splitTarget.kind === 'essay' ? (
-              <EssayWorkspace essayId={splitTarget.id} embedded onBack={() => setSplitTarget(null)} onOpenSlideshow={onOpenSlideshow} />
+              <EssayWorkspace essayId={splitTarget.id} embedded onBack={() => setSplitTarget(null)} onOpenSlideshow={onOpenSlideshow} onOpenSource={onOpenSource} />
             ) : (
               <SlideshowWorkspace slideshowId={splitTarget.id} embedded onBack={() => setSplitTarget(null)} />
             )}

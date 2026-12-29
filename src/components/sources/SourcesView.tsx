@@ -9,7 +9,15 @@ import { SourceWorkspace } from './SourceWorkspace'
 import { StorageUsageBar } from './StorageUsageBar'
 import { Icon } from '../Icon'
 
-export function SourcesView() {
+export function SourcesView({
+  openRequest,
+  onOpenRequestConsumed,
+}: {
+  /** Set by `App.tsx` when a citation chip's own "View in source" hover-menu action (`EssayWorkspace.tsx` → `pmNodeViews.ts`) asks to jump here from the Drafts tab — there's no router, so this is how that cross-tab navigation actually lands on the right source (and page, best-effort — see `parseNotePage`). */
+  openRequest?: { sourceId: string; page?: number } | null
+  /** Called once `openRequest` has been acted on, so `App.tsx` can clear it — otherwise switching away and back to this tab (or `openRequest`'s own identity not changing) would keep re-triggering the same jump. */
+  onOpenRequestConsumed?: () => void
+} = {}) {
   const [sources, setSources] = useState<Source[]>([])
   // Distinct from "sources is empty" — `listSources` decompresses every
   // source's own extracted text on the way out (see `sourcesRepo.ts`'s own
@@ -22,6 +30,7 @@ export function SourcesView() {
   const [query, setQuery] = useState('')
   const [adding, setAdding] = useState(false)
   const [openId, setOpenId] = useState<string | null>(null)
+  const [openPage, setOpenPage] = useState<number | undefined>(undefined)
   // Kept separate from `loading`/`sources` — it covers every synced
   // collection, not just this tab's own list, and shouldn't block (or be
   // blocked by) the source list's own render just because it happens to
@@ -41,11 +50,18 @@ export function SourcesView() {
     return onSyncApplied(reload)
   }, [])
 
+  useEffect(() => {
+    if (!openRequest) return
+    setOpenId(openRequest.sourceId)
+    setOpenPage(openRequest.page)
+    onOpenRequestConsumed?.()
+  }, [openRequest])
+
   // A source opens as its own full screen (see SourceWorkspace), the same
   // way EssayWorkspace replaces EssaysView's own list — not as a modal
   // layered on top of it.
   if (openId) {
-    return <SourceWorkspace sourceId={openId} onBack={() => setOpenId(null)} onChanged={reload} />
+    return <SourceWorkspace sourceId={openId} initialPage={openPage} onBack={() => setOpenId(null)} onChanged={reload} />
   }
 
   const filtered = sources.filter((s) => matchesSourceQuery(s, query))

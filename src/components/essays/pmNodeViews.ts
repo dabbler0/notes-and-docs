@@ -1,7 +1,8 @@
 import type { Node as PMNode } from 'prosemirror-model'
 import { TextSelection } from 'prosemirror-state'
 import type { EditorView, NodeView, ViewMutationRecord } from 'prosemirror-view'
-import { citationLabelOpen } from '../../lib/bibtex'
+import { citationLabelOpen, parseNotePage } from '../../lib/bibtex'
+import { hasQuotableText } from '../../models/sourcesRepo'
 import { renderMathHtml } from '../../lib/math'
 import { demoteSectionAt, deleteDivider, setCommentThreadResolved, deleteCommentThread, setCommentThreadDisplayMode, promoteCommentThread } from './pmCommands'
 import type { Source } from '../../models/types'
@@ -37,8 +38,19 @@ export function getCitationView(dom: Node | null): CitationViewHost | null {
  * this: it's what makes ArrowRight/ArrowLeft *approaching* the chip from
  * surrounding document text land the caret in this input instead of
  * selecting the whole atom, the normal PM default for a selectable atom.
+ *
+ * `onOpenSource` — threaded all the way up to `App.tsx`'s own cross-tab
+ * navigation state, since there's no router here and "jump to the Sources
+ * tab" has to be lifted that far — is what the chip's own hover menu
+ * (`buildMenu` below) calls to open "View in source" for this citation:
+ * the matched `Source`'s id, plus a best-effort raw page recovered from
+ * the note text (`parseNotePage`), or no page at all when the note isn't
+ * page-shaped.
  */
-export function createCitationView(sources: Map<string, Source>): new (node: PMNode, view: EditorView, getPos: () => number | undefined) => NodeView {
+export function createCitationView(
+  sources: Map<string, Source>,
+  onOpenSource?: (sourceId: string, page?: number) => void,
+): new (node: PMNode, view: EditorView, getPos: () => number | undefined) => NodeView {
   return class CitationView implements NodeView {
     dom: HTMLElement
     node: PMNode
@@ -48,6 +60,9 @@ export function createCitationView(sources: Map<string, Source>): new (node: PMN
     private separator: HTMLElement
     private noteInput: HTMLInputElement
     private closeSpan: HTMLElement
+    private menuTrigger: HTMLButtonElement
+    private menu: HTMLElement | null = null
+    private dismissMenu: (() => void) | null = null
 
     constructor(node: PMNode, view: EditorView, getPos: () => number | undefined) {
       this.node = node
@@ -107,8 +122,72 @@ export function createCitationView(sources: Map<string, Source>): new (node: PMN
       this.closeSpan.className = 'pm-citation-close'
       this.closeSpan.textContent = ')'
 
-      this.dom.append(this.baseSpan, this.separator, this.noteInput, this.closeSpan)
+      // Hidden by default (styles.css only reveals it on `.pm-citation:hover`/
+      // `:focus-within`, so it never crowds ordinary reading); hidden
+      // outright via `.hidden` set in `render()` below whenever there's
+      // nothing to navigate to, so hovering a citation whose source was
+      // deleted, or one with no PDF/text attached, never shows a menu with
+      // nothing useful in it.
+      this.menuTrigger = document.createElement('button')
+      this.menuTrigger.type = 'button'
+      this.menuTrigger.className = 'pm-citation-menu-btn'
+      this.menuTrigger.title = 'Open in source viewer'
+      this.menuTrigger.setAttribute('aria-label', 'Citation actions')
+      this.menuTrigger.textContent = '⌄'
+      this.menuTrigger.addEventListener('mousedown', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+      })
+      this.menuTrigger.addEventListener('click', (e) => {
+        e.stopPropagation()
+        this.toggleMenu()
+      })
+
+      this.dom.append(this.baseSpan, this.separator, this.noteInput, this.closeSpan, this.menuTrigger)
       this.render()
+    }
+
+    /** The chip's hover menu — today just the one "View in source" action, but built as a real (if one-item) menu rather than a bare button, matching what the user actually asked for and leaving room for more chip-level actions later without a different UI shape. Closed and rebuilt fresh every time it's opened rather than kept around hidden, since there's nothing in it worth preserving open-to-open. */
+    private toggleMenu() {
+      if (this.menu) {
+        this.closeMenu()
+        return
+      }
+      const source = sources.get(this.node.attrs.sourceId)
+      if (!source || !onOpenSource) return
+      const page = parseNotePage(source, this.node.attrs.note ?? undefined)
+      this.menu = document.createElement('div')
+      this.menu.className = 'ops-dropdown pm-citation-menu'
+      const item = document.createElement('button')
+      item.className = 'ops-dropdown-item'
+      item.type = 'button'
+      item.textContent = page ? `View in source (p. ${page})` : 'View in source'
+      item.addEventListener('mousedown', (e) => e.stopPropagation())
+      item.addEventListener('click', (e) => {
+        e.stopPropagation()
+        onOpenSource(source.id, page)
+        this.closeMenu()
+      })
+      this.menu.append(item)
+      this.dom.append(this.menu)
+      // Dismiss on any click outside the chip — same "outside mousedown
+      // closes it" idiom `ReaderMode.tsx`'s comment-widget dismissal and
+      // the toolbar's own dropdowns (`EssaysView.tsx`'s "+ New ▾") already
+      // use, just via a plain listener here instead of a backdrop element,
+      // since this menu is positioned relative to running document text
+      // rather than a fixed toolbar button.
+      const onOutside = (e: MouseEvent) => {
+        if (!this.dom.contains(e.target as Node)) this.closeMenu()
+      }
+      this.dismissMenu = () => document.removeEventListener('mousedown', onOutside)
+      document.addEventListener('mousedown', onOutside)
+    }
+
+    private closeMenu() {
+      this.dismissMenu?.()
+      this.dismissMenu = null
+      this.menu?.remove()
+      this.menu = null
     }
 
     /** Re-renders the two fixed (non-editable) parts fresh from the source's current bibtex, and resyncs the note input's own value from `node.attrs.note` — but only while it isn't the thing the user is actively typing into, so a transaction this same input's own `input` handler just dispatched never steals its own focus/caret back out from under it (same "don't clobber what's live-focused" reasoning as `createMathView`'s own `editing` gate, just keyed off `document.activeElement` instead of a separate mode flag, since this input is always present, never toggled in/out of existence). */
@@ -121,6 +200,7 @@ export function createCitationView(sources: Map<string, Source>): new (node: PMN
         this.autoSize()
       }
       this.syncHasNote()
+      this.menuTrigger.hidden = !onOpenSource || !source || !hasQuotableText(source)
     }
 
     /** No CSS width can track an `<input>`'s own content automatically — sized by hand to the note text's own length, same idea as an autosizing textarea, so the input reads as plain inline text rather than a fixed-width form field sitting in running prose. */
@@ -185,6 +265,10 @@ export function createCitationView(sources: Map<string, Source>): new (node: PMN
 
     stopEvent() {
       return true
+    }
+
+    destroy() {
+      this.closeMenu()
     }
   }
 }

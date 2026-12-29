@@ -25,6 +25,20 @@ export function App() {
   // (the corrupted-essay-history bug, or anything else) actually visible
   // without having to go looking for it.
   const [autoSyncStatus, setAutoSyncStatus] = useState<AutoSyncStatus | null>(() => getLastAutoSyncStatus())
+  // Set by a citation chip's own "View in source" hover-menu action
+  // (`EssayWorkspace.tsx` → `pmNodeViews.ts`'s `createCitationView`) —
+  // there's no router in this app, so jumping from a citation (under the
+  // 'essays' tab) to a specific source/page (owned by `SourcesView`, under
+  // 'sources') means lifting the request this far up and switching tabs
+  // here directly. Cleared by `SourcesView` itself once it's acted on the
+  // request (`onOpenRequestConsumed`), so switching back to this tab later
+  // doesn't re-trigger the same jump.
+  const [sourceOpenRequest, setSourceOpenRequest] = useState<{ sourceId: string; page?: number } | null>(null)
+
+  function openSourceFromCitation(sourceId: string, page?: number) {
+    setSourceOpenRequest({ sourceId, page })
+    setTab('sources')
+  }
 
   // A no-op until a Firebase project and an account are both configured —
   // see startAutoSyncLoop's own doc comment. Started once, here, rather
@@ -90,8 +104,8 @@ export function App() {
       </div>
       <TodoDrawer />
       <div className="main-area">
-        {tab === 'essays' && <EssaysView />}
-        {tab === 'sources' && <SourcesView />}
+        {tab === 'essays' && <EssaysView onOpenSource={openSourceFromCitation} />}
+        {tab === 'sources' && <SourcesView openRequest={sourceOpenRequest} onOpenRequestConsumed={() => setSourceOpenRequest(null)} />}
         {tab === 'quotes' && <QuoteBankView />}
         {tab === 'search' && <PdfSearchView />}
       </div>

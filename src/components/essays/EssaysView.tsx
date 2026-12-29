@@ -92,7 +92,7 @@ function buildRenderItems(visible: Draft[]): RenderItem[] {
   return items
 }
 
-export function EssaysView() {
+export function EssaysView({ onOpenSource }: { onOpenSource?: (sourceId: string, page?: number) => void } = {}) {
   const [essays, setEssays] = useState<Essay[]>([])
   const [slideshows, setSlideshows] = useState<Slideshow[]>([])
   const [projects, setProjects] = useState<Map<string, Project>>(new Map())
@@ -332,6 +332,7 @@ export function EssaysView() {
           setOpenId(null)
           setOpenSlideshowId(slideshowId)
         }}
+        onOpenSource={onOpenSource}
       />
     )
   }

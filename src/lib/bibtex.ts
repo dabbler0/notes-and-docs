@@ -439,6 +439,32 @@ export function pageNote(source: Source, page: number | undefined, pageEnd?: num
 }
 
 /**
+ * Best-effort inverse of `pageNote`/`citationPage` — given a citation's own
+ * freeform `note` text, recovers the raw PDF/text-viewer page to jump to in
+ * "open this citation's source" navigation. Only looks for a leading
+ * `p`/`pp` page reference the way `pageNote` itself would have written one
+ * (so `pageNote`'s own output always round-trips); a note that isn't
+ * page-shaped at all ("forthcoming", "ch. 3", no note) just returns
+ * `undefined` — there's no raw page to recover, and callers fall back to
+ * opening the source with no specific page rather than guessing. For a
+ * range ("pp12–15"), returns the first page, since that's where the quote
+ * actually starts. The shift this reverses is `citationPage`'s own
+ * `page - (source.pageOffset ?? 0)`, so recovering the raw page is
+ * `+ (source.pageOffset ?? 0)`; a source marked `noPageNumbers` never has a
+ * `pageNote`-shaped note in the first place (citationPage always returns
+ * `null` for one), so this returns `undefined` for one too rather than
+ * reverse-shifting a number that was never meant to be a page.
+ */
+export function parseNotePage(source: Source, note: string | undefined): number | undefined {
+  if (!note || source.noPageNumbers) return undefined
+  const match = /^pp?\s*(\d+)/i.exec(note.trim())
+  if (!match) return undefined
+  const shown = Number(match[1])
+  if (!Number.isFinite(shown) || shown <= 0) return undefined
+  return shown + (source.pageOffset ?? 0)
+}
+
+/**
  * Parses a hand-typed "page" field that may be a single page ("42") or an
  * inclusive range ("42-45", "42 – 45", an em/en dash or a plain hyphen, any
  * amount of surrounding whitespace) — the one place every manual-page-entry

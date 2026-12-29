@@ -125,6 +125,7 @@ export function PMEssayEditor({
   record,
   sources,
   onCiteShortcut,
+  onOpenSource,
   editable = true,
   onViewReady,
   onViewDestroyed,
@@ -136,6 +137,8 @@ export function PMEssayEditor({
   sources: Map<string, Source>
   /** Mod-Shift-K pressed inside the editor — `EssayWorkspace.tsx`'s own keyboard-shortcut counterpart to clicking the "Cite a source" toolbar button. */
   onCiteShortcut?: () => void
+  /** "View in source" from a citation chip's own hover menu (`pmNodeViews.ts`'s `createCitationView`) — threaded straight through to whatever `EssayWorkspace.tsx` was given, all the way up to `App.tsx`'s own cross-tab navigation state. */
+  onOpenSource?: (sourceId: string, page?: number) => void
   editable?: boolean
   onViewReady?: (view: EditorView) => void
   onViewDestroyed?: () => void
@@ -152,6 +155,11 @@ export function PMEssayEditor({
   editableRef.current = editable
   const onCiteShortcutRef = useRef(onCiteShortcut)
   onCiteShortcutRef.current = onCiteShortcut
+  // Same "always call the latest, never remount the editor over it" idiom
+  // as `onCiteShortcutRef` above — the `citation` NodeView factory itself
+  // is only ever constructed once, at mount, same as `sources`.
+  const onOpenSourceRef = useRef(onOpenSource)
+  onOpenSourceRef.current = onOpenSource
 
   const onSaveRef = useRef(onSave)
   onSaveRef.current = onSave
@@ -285,7 +293,8 @@ export function PMEssayEditor({
       state,
       editable: () => editableRef.current,
       nodeViews: {
-        citation: (node, v, getPos) => new (createCitationView(sources))(node, v, getPos as () => number | undefined),
+        citation: (node, v, getPos) =>
+          new (createCitationView(sources, (sourceId, page) => onOpenSourceRef.current?.(sourceId, page)))(node, v, getPos as () => number | undefined),
         section: (node, v, getPos) => new SectionView(node, v, getPos as () => number | undefined, sectionViews),
         footnote: (node) => new FootnoteView(node),
         comment_thread: (node, v, getPos) => new CommentThreadView(node, v, getPos as () => number | undefined),

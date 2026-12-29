@@ -11,6 +11,7 @@ import {
   formatCitation,
   formatPageRangeInput,
   pageNote,
+  parseNotePage,
   parsePageRangeInput,
   renderCitationLabel,
   trailingCitationFields,
@@ -109,6 +110,39 @@ describe('pageNote', () => {
 
   it('omits the page entirely for a no-page-numbers source, even with a range given', () => {
     expect(pageNote(source({ noPageNumbers: true }), 42, 45)).toBe('')
+  })
+})
+
+describe('parseNotePage', () => {
+  it('recovers the raw page from a "pN"-shaped note, round-tripping pageNote', () => {
+    expect(parseNotePage(source(), pageNote(source(), 12))).toBe(12)
+  })
+
+  it('reverses the page offset to get back the original raw page', () => {
+    const s = source({ pageOffset: 3 })
+    expect(parseNotePage(s, pageNote(s, 12))).toBe(12)
+    expect(parseNotePage(s, 'p9')).toBe(12)
+  })
+
+  it('reverses a negative offset the same way', () => {
+    const s = source({ pageOffset: -152 })
+    expect(parseNotePage(s, 'p153')).toBe(1)
+  })
+
+  it('takes the first page of a "ppN-M" range', () => {
+    expect(parseNotePage(source(), 'pp42–45')).toBe(42)
+    expect(parseNotePage(source(), 'pp42-45')).toBe(42)
+  })
+
+  it('returns undefined for freeform note text that is not a page reference', () => {
+    expect(parseNotePage(source(), 'forthcoming')).toBeUndefined()
+    expect(parseNotePage(source(), 'ch. 3')).toBeUndefined()
+    expect(parseNotePage(source(), undefined)).toBeUndefined()
+    expect(parseNotePage(source(), '')).toBeUndefined()
+  })
+
+  it('returns undefined for a no-page-numbers source, even if the note happens to look page-shaped', () => {
+    expect(parseNotePage(source({ noPageNumbers: true }), 'p12')).toBeUndefined()
   })
 })
 

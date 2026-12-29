@@ -3718,6 +3718,7 @@ select {
 }
 
 .pm-editor-root .ProseMirror citation.pm-citation {
+  position: relative;
   font-style: normal;
   background: var(--blue);
   padding: 1px 6px;
@@ -3726,6 +3727,44 @@ select {
   color: #2b4a63;
   display: inline-flex;
   align-items: baseline;
+}
+
+/* The chip's own hover-only "open in source viewer" menu trigger
+   (pmNodeViews.ts's CitationView) — invisible and out of flow until the
+   chip is hovered/focused-within, so it never widens running text or
+   competes visually with the citation's own label. `hidden` (set in
+   `render()`) wins outright over the hover reveal, for a citation with no
+   source to jump to at all (deleted/unavailable) or no PDF/text attached. */
+.pm-editor-root .ProseMirror .pm-citation-menu-btn {
+  display: none;
+  position: absolute;
+  top: -8px;
+  right: -4px;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  line-height: 1;
+  font-size: 11px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--ink-dim);
+  cursor: pointer;
+}
+
+.pm-editor-root .ProseMirror citation.pm-citation:hover .pm-citation-menu-btn:not([hidden]),
+.pm-editor-root .ProseMirror citation.pm-citation:focus-within .pm-citation-menu-btn:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pm-editor-root .ProseMirror .pm-citation-menu {
+  top: calc(100% + 4px);
+  right: 0;
+  left: auto;
+  width: max-content;
+  white-space: nowrap;
 }
 
 /* The citation chip's own fixed, non-editable "(Author, Year" / ")" —
