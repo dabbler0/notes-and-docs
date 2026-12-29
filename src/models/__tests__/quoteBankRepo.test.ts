@@ -6,10 +6,12 @@ import {
   addMarginAnnotation,
   addQuoteToBank,
   deleteQuoteFromBank,
+  getQuoteBankEntry,
   listMarginAnnotationsForSource,
   listQuoteBank,
   listQuoteBankEntriesForSource,
   listQuotesForSource,
+  updateQuoteAnnotation,
   updateQuotePage,
 } from '../quoteBankRepo'
 
@@ -140,5 +142,46 @@ describe('updateQuotePage', () => {
     await updateQuotePage(quote, 50)
     expect(quote.page).toBe(50)
     expect('pageEnd' in quote).toBe(false)
+  })
+})
+
+describe('updateQuoteAnnotation', () => {
+  it('adds a note to a quote that was saved without one', async () => {
+    const quote = await addQuoteToBank('source-a', 1, 'a quote', '')
+    await updateQuoteAnnotation(quote, 'why this mattered')
+    expect(quote.annotation).toBe('why this mattered')
+  })
+
+  it('edits an existing note', async () => {
+    const quote = await addQuoteToBank('source-a', 1, 'a quote', 'the old note')
+    await updateQuoteAnnotation(quote, 'the new note')
+    expect(quote.annotation).toBe('the new note')
+  })
+
+  it('clears a note back to empty', async () => {
+    const quote = await addQuoteToBank('source-a', 1, 'a quote', 'a note')
+    await updateQuoteAnnotation(quote, '')
+    expect(quote.annotation).toBe('')
+  })
+
+  it('works the same way on a margin annotation', async () => {
+    const entry = await addMarginAnnotation('source-a', 1, 'a margin annotation', '')
+    await updateQuoteAnnotation(entry, 'a note on the note')
+    expect(entry.annotation).toBe('a note on the note')
+  })
+
+  it('persists the change — a fresh read of the same entry reflects it', async () => {
+    const quote = await addQuoteToBank('source-a', 1, 'a quote', '')
+    await updateQuoteAnnotation(quote, 'saved for real')
+    const reread = await getQuoteBankEntry(quote.id)
+    expect(reread?.annotation).toBe('saved for real')
+  })
+
+  it('bumps updatedAt', async () => {
+    const quote = await addQuoteToBank('source-a', 1, 'a quote', '')
+    const before = quote.updatedAt
+    await new Promise((r) => setTimeout(r, 2))
+    await updateQuoteAnnotation(quote, 'a note')
+    expect(quote.updatedAt).toBeGreaterThan(before)
   })
 })

@@ -13,8 +13,9 @@ import { describeOcrError, looksLikeScannedPdf, ocrImage, ocrPdf, reOcrPdf } fro
 import { useSourceStorageBytes } from '../../lib/useSourceStorageBytes'
 import { useIsMobile } from '../../lib/useIsMobile'
 import { confirmDialog } from '../../lib/confirm'
+import { promptDialog } from '../../lib/prompt'
 import { commitOcrPreview, convertSourceToTextOnly, deleteSource, discardOcrPreview, getSource, getSourcePdfBlob, removeSourcePdf, setSourcePdf, stageOcrPreview, touchSourceViewed, updateSource, updateSourceContent } from '../../models/sourcesRepo'
-import { addMarginAnnotation, addQuoteToBank, deleteQuoteFromBank, listMarginAnnotationsForSource, listQuotesForSource, matchesQuoteQuery } from '../../models/quoteBankRepo'
+import { addMarginAnnotation, addQuoteToBank, deleteQuoteFromBank, listMarginAnnotationsForSource, listQuotesForSource, matchesQuoteQuery, updateQuoteAnnotation } from '../../models/quoteBankRepo'
 import { Icon } from '../Icon'
 import type { QuoteBankEntry, Source } from '../../models/types'
 
@@ -434,6 +435,17 @@ export function SourceWorkspace({
     refreshQuotes()
   }
 
+  /** Adds a note to a quote or margin annotation that doesn't have one yet, or edits/clears the one it already has — shared by both panels below, same as `entryList` and `handleDeleteQuote` themselves. */
+  async function handleEditAnnotation(entry: QuoteBankEntry) {
+    const input = await promptDialog('Note for this quote?', {
+      defaultValue: entry.annotation,
+      placeholder: "Why this is worth keeping, or what it's about",
+    })
+    if (input === null) return
+    await updateQuoteAnnotation(entry, input.trim())
+    refreshQuotes()
+  }
+
   useEffect(() => {
     refreshQuotes()
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -738,6 +750,16 @@ export function SourceWorkspace({
             {q.annotation && <p className="quote-bank-annotation">{q.annotation}</p>}
             <div className="card-meta">{pageNote(source, q.page, q.pageEnd) || (q.pageEnd && q.pageEnd > q.page ? `Pages ${q.page}-${q.pageEnd}` : `Page ${q.page}`)}</div>
             <div className="quote-bank-actions">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={(ev) => {
+                  ev.stopPropagation()
+                  handleEditAnnotation(q)
+                }}
+              >
+                {q.annotation ? 'Edit note' : '+ Add note'}
+              </button>
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"

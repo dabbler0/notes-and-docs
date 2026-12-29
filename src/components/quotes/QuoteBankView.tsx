@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks'
-import { deleteQuoteFromBank, listQuoteBank, matchesQuoteQuery, updateQuotePage } from '../../models/quoteBankRepo'
+import { deleteQuoteFromBank, listQuoteBank, matchesQuoteQuery, updateQuoteAnnotation, updateQuotePage } from '../../models/quoteBankRepo'
 import { hasQuotableText, listSources } from '../../models/sourcesRepo'
 import { citationLabel, displayAuthors, displayTitle, formatPageRangeInput, parsePageRangeInput, pageNote } from '../../lib/bibtex'
 import { onSyncApplied } from '../../sync/syncEvents'
@@ -70,6 +70,17 @@ export function QuoteBankView() {
     reload()
   }
 
+  /** Adds a note to a quote that doesn't have one yet, or edits/clears the one it already has — the only thing about a saved quote this view previously had no way to change after the fact (only its page, via `handleEditPage`, and whether it exists at all, via `handleDelete`). */
+  async function handleEditAnnotation(entry: QuoteBankEntry) {
+    const input = await promptDialog('Note for this quote?', {
+      defaultValue: entry.annotation,
+      placeholder: "Why this is worth keeping, or what it's about",
+    })
+    if (input === null) return
+    await updateQuoteAnnotation(entry, input.trim())
+    reload()
+  }
+
   const filtered = entries.filter((e) => {
     const source = sources.get(e.sourceId)
     const label = source ? `${displayTitle(source.bibtex)} ${displayAuthors(source.bibtex)}` : ''
@@ -128,6 +139,16 @@ export function QuoteBankView() {
                       Edit page
                     </button>
                   )}
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={(ev) => {
+                      ev.stopPropagation()
+                      handleEditAnnotation(e)
+                    }}
+                  >
+                    {e.annotation ? 'Edit note' : '+ Add note'}
+                  </button>
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
