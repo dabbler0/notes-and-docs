@@ -90,6 +90,61 @@ export function computeQuoteRangesPerItem(items: SelectableTextItem[], quotes: {
 }
 
 /**
+ * Finds every occurrence of `query` across the *whole page* (via
+ * `joinItemsWithPositions`, same as `computeQuoteRangesPerItem` above) and
+ * maps each match back to the per-item local ranges that need
+ * highlighting — the search-highlighting counterpart of that function,
+ * needed for the same reason: a search query that happens to land across
+ * two text items (a line/paragraph break mid-phrase, or just a word
+ * boundary that pdf.js's own text extraction happened to split on) was
+ * previously never found at all by the old per-item `indexOf` scan in
+ * `renderPdfTextLayer` below, even though `findPdfMatches` (searching the
+ * page's own already-joined/reflowed text) had already counted it as a
+ * real match — so the result list showed it, the "N of M" counter counted
+ * it, and `usePageSearch`'s own "jump to this match" could even land on
+ * its page, but nothing on the page ever highlighted, and every match
+ * after it on that page silently fell out of sync with `indexInPage`
+ * (since the skipped match never got counted here as one of
+ * `matchesSoFarOnPage`, see this function's own call site). Matches a
+ * query with a space in it most often, since that's the one case where
+ * a whole second word sits past a span boundary. `activeIndexInPage`
+ * (`null` on a page that isn't the active page at all) picks out the one
+ * match that should render as `'search-active'` rather than `'search'`,
+ * by the same 0-based reading-order rank `findPdfMatches`/`usePageSearch`
+ * already use.
+ */
+export function computeSearchRangesPerItem(items: SelectableTextItem[], query: string, activeIndexInPage: number | null): Map<number, ItemHighlightRange[]> {
+  const result = new Map<number, ItemHighlightRange[]>()
+  const regex = buildSearchRegex(query)
+  if (!regex) return result
+  const { text, spans } = joinItemsWithPositions(items)
+  regex.lastIndex = 0
+  let matchIndex = 0
+  let m: RegExpExecArray | null
+  while ((m = regex.exec(text)) !== null) {
+    if (m[0].length === 0) {
+      regex.lastIndex++
+      continue
+    }
+    const matchStart = m.index
+    const matchEnd = m.index + m[0].length
+    const kind = matchIndex === activeIndexInPage ? 'search-active' : 'search'
+    for (let idx = 0; idx < spans.length; idx++) {
+      const span = spans[idx]
+      if (span.end <= matchStart || span.start >= matchEnd) continue
+      const localStart = Math.max(0, matchStart - span.start)
+      const localEnd = Math.min(span.end - span.start, matchEnd - span.start)
+      if (localEnd <= localStart) continue
+      const existing = result.get(idx) ?? []
+      existing.push({ start: localStart, end: localEnd, kind })
+      result.set(idx, existing)
+    }
+    matchIndex++
+  }
+  return result
+}
+
+/**
  * Fills `span` with `str`, wrapping the given (possibly overlapping)
  * highlight ranges in `<mark>` elements instead of just setting
  * `textContent` — used for both search hits (already live) and quote spans
@@ -168,7 +223,6 @@ export function renderPdfTextLayer(
   opts: { searchQuery: string; isActivePage: boolean; activeIndexInPage: number | null; quotes: { quoteText: string; annotation: string; kind?: 'quote' | 'annotation' }[] },
 ): SelectableTextItem[] {
   layer.innerHTML = ''
-  const query = opts.searchQuery.trim().toLowerCase()
   const pageItems: SelectableTextItem[] = []
   for (const raw of content.items as any[]) {
     if (!('str' in raw) || !raw.str) continue
@@ -176,8 +230,13 @@ export function renderPdfTextLayer(
   }
 
   const quoteRangesPerItem = computeQuoteRangesPerItem(pageItems, opts.quotes)
+  // Matched across the whole page's joined text, same as quotes just
+  // above — not per text item — so a query landing across two items
+  // (most commonly one with a space in it, straddling a line break or a
+  // pdf.js item boundary mid-phrase) still gets found and highlighted; see
+  // `computeSearchRangesPerItem`'s own doc comment for the bug this fixes.
+  const searchRangesPerItem = computeSearchRangesPerItem(pageItems, opts.searchQuery, opts.isActivePage ? opts.activeIndexInPage : null)
 
-  let matchesSoFarOnPage = 0
   pageItems.forEach((item, idx) => {
     const tx = pdfjsLib.Util.transform(viewport.transform, item.transform)
     const fontHeight = Math.hypot(tx[2], tx[3])
@@ -185,18 +244,7 @@ export function renderPdfTextLayer(
     const span = document.createElement('span')
     span.dataset.itemIndex = String(idx)
 
-    const ranges: ItemHighlightRange[] = [...(quoteRangesPerItem.get(idx) ?? [])]
-    if (query) {
-      const lower = item.str.toLowerCase()
-      let cursor = 0
-      let found: number
-      while ((found = lower.indexOf(query, cursor)) !== -1) {
-        const isActive = opts.isActivePage && matchesSoFarOnPage === opts.activeIndexInPage
-        ranges.push({ start: found, end: found + query.length, kind: isActive ? 'search-active' : 'search' })
-        matchesSoFarOnPage++
-        cursor = found + query.length
-      }
-    }
+    const ranges: ItemHighlightRange[] = [...(quoteRangesPerItem.get(idx) ?? []), ...(searchRangesPerItem.get(idx) ?? [])]
     renderHighlightedSpan(span, item.str, ranges)
 
     span.style.left = `${tx[4]}px`

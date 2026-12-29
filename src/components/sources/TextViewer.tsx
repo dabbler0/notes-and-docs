@@ -342,12 +342,13 @@ function joinTextNodesWithPositions(container: HTMLElement): { text: string; nod
  * that spans a `<br>` or an element boundary (crossing into a new text
  * node) is still found and highlighted, same as a search hit spanning more
  * than one PDF text item already is in PDF mode (`computeQuoteRangesPerItem`).
- * `applySearchHighlights` right below still only matches within one node at
- * a time — the same known limitation this function used to have too — since
- * a live, keystroke-by-keystroke search query re-running this heavier,
- * whole-container join on every change is worth avoiding, where a saved
- * quote's highlighting only ever needs to redo it when the quote list or
- * page content itself actually changes.
+ * `applySearchHighlights` right below now does the same whole-container
+ * join for exactly the same reason (see its own doc comment) — a live,
+ * keystroke-by-keystroke search query re-running it on every change costs
+ * more than a saved quote's highlighting, which only ever needs to redo it
+ * when the quote list or page content itself actually changes, but it's
+ * still one DOM walk over already-extracted text, not real work worth
+ * avoiding at the cost of some matches never highlighting at all.
  */
 export function applyQuoteHighlights(doc: Document, container: HTMLElement, quotes: { quoteText: string; annotation: string; kind?: 'quote' | 'annotation' }[]) {
   if (quotes.length === 0) return
@@ -407,19 +408,29 @@ export function applyQuoteHighlights(doc: Document, container: HTMLElement, quot
  * extractor's output), so this is the same kind of direct-DOM approach
  * `PdfViewer`'s own search highlighting already uses for its synthetic text
  * layer. Every node it creates (`doc.createElement`, `createTextNode`,
- * `createDocumentFragment`, `createTreeWalker`) has to come from `doc` —
- * the iframe's own document, passed in separately from `container` — rather
- * than the parent page's global `document`; a node created on the wrong
- * document can't be inserted into this one. Matching goes through the same
- * whitespace-tolerant regex `findPdfMatches` uses (see `buildSearchRegex`),
- * so a query typed with an ordinary space still finds — and highlights — a
- * match that happens to wrap across a line break. Numbers matches in DOM
- * order to line up with `activeIndexOnPage`, one text node at a time — a
- * match that spans two separate text nodes (crossing a `<br>`/paragraph
- * boundary in `'plain'`-mode HTML, or two adjacent runs in `'layout'`-mode
- * HTML) is still found and counted by `findPdfMatches`' own whole-page-text
- * scan, just not highlighted here, the same known limitation `PdfViewer`'s
- * own per-item highlighting already has.
+ * `createDocumentFragment`) has to come from `doc` — the iframe's own
+ * document, passed in separately from `container` — rather than the parent
+ * page's global `document`; a node created on the wrong document can't be
+ * inserted into this one.
+ *
+ * Matches across `container`'s *whole* joined text (via
+ * `joinTextNodesWithPositions`), not one DOM text node at a time — this
+ * used to be the one real gap left in this function once `applyQuoteHighlights`
+ * got the same treatment (see that function's own doc comment, and
+ * `pdfTextLayer.ts`'s `computeSearchRangesPerItem` for the PDF-mode
+ * equivalent): a query that happens to land across two text nodes — most
+ * often one with a space in it, where "layout"-mode extraction gives every
+ * line its own `<span>` (so most multi-word queries straddle one), but also
+ * a `<br>`/paragraph boundary in "plain"-mode HTML — was found and counted
+ * by `findPdfMatches`' own whole-page-text scan (so the result list and "N
+ * of M" counter both showed it, and `usePageSearch` could even jump to its
+ * page), yet never actually highlighted here, and silently desynced
+ * `activeIndexOnPage` for every match after it on the same page. Matching
+ * itself still goes through the same whitespace-tolerant regex
+ * `findPdfMatches` uses (`buildSearchRegex`), so a query typed with an
+ * ordinary space still finds a match that wraps across a line break, same
+ * as before — the fix is only in no longer confining that match to a
+ * single node once found.
  *
  * Exported so `ReaderMode.tsx` can reuse it for its own, differently-sized
  * text iframe rather than reimplementing the same DOM-mutation logic.
@@ -427,35 +438,47 @@ export function applyQuoteHighlights(doc: Document, container: HTMLElement, quot
 export function applySearchHighlights(doc: Document, container: HTMLElement, query: string, activeIndexOnPage: number | null) {
   const regex = buildSearchRegex(query)
   if (!regex) return
-  const walker = doc.createTreeWalker(container, NodeFilter.SHOW_TEXT)
-  const textNodes: Text[] = []
-  let n: Node | null
-  while ((n = walker.nextNode())) textNodes.push(n as Text)
-
+  const { text, nodeSpans } = joinTextNodesWithPositions(container)
+  const rangesByNode = new Map<Text, { start: number; end: number; active: boolean }[]>()
+  regex.lastIndex = 0
   let matchIndex = 0
-  for (const node of textNodes) {
-    const text = node.data
-    regex.lastIndex = 0
-    const matches: { index: number; length: number }[] = []
-    let m: RegExpExecArray | null
-    while ((m = regex.exec(text)) !== null) {
-      matches.push({ index: m.index, length: m[0].length })
-      if (m[0].length === 0) regex.lastIndex++
+  let m: RegExpExecArray | null
+  while ((m = regex.exec(text)) !== null) {
+    if (m[0].length === 0) {
+      regex.lastIndex++
+      continue
     }
-    if (matches.length === 0) continue
+    const matchStart = m.index
+    const matchEnd = m.index + m[0].length
+    const active = matchIndex === activeIndexOnPage
+    for (const span of nodeSpans) {
+      if (span.end <= matchStart || span.start >= matchEnd) continue
+      const localStart = Math.max(0, matchStart - span.start)
+      const localEnd = Math.min(span.end - span.start, matchEnd - span.start)
+      if (localEnd <= localStart) continue
+      const existing = rangesByNode.get(span.node) ?? []
+      existing.push({ start: localStart, end: localEnd, active })
+      rangesByNode.set(span.node, existing)
+    }
+    matchIndex++
+  }
 
+  for (const [node, ranges] of rangesByNode) {
+    ranges.sort((a, b) => a.start - b.start)
+    const nodeText = node.data
     const frag = doc.createDocumentFragment()
     let cursor = 0
-    for (const match of matches) {
-      if (match.index > cursor) frag.appendChild(doc.createTextNode(text.slice(cursor, match.index)))
+    for (const range of ranges) {
+      const start = Math.max(range.start, cursor)
+      if (start >= range.end) continue
+      if (start > cursor) frag.appendChild(doc.createTextNode(nodeText.slice(cursor, start)))
       const mark = doc.createElement('mark')
-      mark.className = matchIndex === activeIndexOnPage ? 'text-search-hit text-search-hit-active' : 'text-search-hit'
-      mark.textContent = text.slice(match.index, match.index + match.length)
+      mark.className = range.active ? 'text-search-hit text-search-hit-active' : 'text-search-hit'
+      mark.textContent = nodeText.slice(start, range.end)
       frag.appendChild(mark)
-      matchIndex++
-      cursor = match.index + match.length
+      cursor = range.end
     }
-    if (cursor < text.length) frag.appendChild(doc.createTextNode(text.slice(cursor)))
+    if (cursor < nodeText.length) frag.appendChild(doc.createTextNode(nodeText.slice(cursor)))
     node.parentNode?.replaceChild(frag, node)
   }
 }

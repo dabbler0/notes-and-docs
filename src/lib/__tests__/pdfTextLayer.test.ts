@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { computeQuoteRangesPerItem, renderHighlightedSpan, type ItemHighlightRange } from '../pdfTextLayer'
+import { computeQuoteRangesPerItem, computeSearchRangesPerItem, renderHighlightedSpan, renderPdfTextLayer, type ItemHighlightRange } from '../pdfTextLayer'
 import type { SelectableTextItem } from '../pdfSelection'
 
 /** Same `{str, transform}` shape `PdfViewer`'s own text items carry — only
@@ -58,6 +58,89 @@ describe('computeQuoteRangesPerItem', () => {
     const items = [item('Hello world.', 700)]
     const ranges = computeQuoteRangesPerItem(items, [{ quoteText: 'world', annotation: '' }])
     expect(ranges.get(0)?.[0].kind).toBe('quote')
+  })
+})
+
+describe('computeSearchRangesPerItem', () => {
+  it('finds a query that sits entirely within one item', () => {
+    const items = [item('Hello world.', 700)]
+    const ranges = computeSearchRangesPerItem(items, 'world', null)
+    expect(ranges.get(0)).toEqual([{ start: 6, end: 11, kind: 'search' }])
+  })
+
+  // The reported bug: a search query with a space in it, where the two
+  // halves land in different pdf.js text items — the old `renderPdfTextLayer`
+  // matched within one item's own `str` at a time (plain `indexOf`, not even
+  // whitespace-tolerant), so this query was counted as a real match by
+  // `findPdfMatches`' own whole-page-text scan but never highlighted on the
+  // actual page.
+  it('finds a query spanning two same-line items, splitting the highlight across both', () => {
+    const items = [item('The quick', 700), item('brown fox', 700)]
+    const ranges = computeSearchRangesPerItem(items, 'quick brown', null)
+    expect(ranges.get(0)).toEqual([{ start: 4, end: 9, kind: 'search' }])
+    expect(ranges.get(1)).toEqual([{ start: 0, end: 5, kind: 'search' }])
+  })
+
+  it('finds a query spanning a paragraph break between items', () => {
+    const items = [item('End of one paragraph.', 700), item('Start of the next.', 660)]
+    const ranges = computeSearchRangesPerItem(items, 'paragraph. Start', null)
+    expect(ranges.get(0)).toEqual([{ start: 11, end: 21, kind: 'search' }])
+    expect(ranges.get(1)).toEqual([{ start: 0, end: 5, kind: 'search' }])
+  })
+
+  it('is whitespace-tolerant (an ordinary space in the query matches a line/paragraph break in the text)', () => {
+    const items = [item('Line one.', 700), item('Line two.', 688)]
+    const ranges = computeSearchRangesPerItem(items, 'one. Line two', null)
+    expect(ranges.size).toBe(2)
+  })
+
+  it('tags every occurrence as a plain search hit when activeIndexInPage is null', () => {
+    const items = [item('one two one two', 700)]
+    const ranges = computeSearchRangesPerItem(items, 'one', null)
+    expect(ranges.get(0)?.every((r) => r.kind === 'search')).toBe(true)
+  })
+
+  it('tags only the occurrence at activeIndexInPage as search-active, even one that spans two items', () => {
+    const items = [item('one', 700), item('two one two', 700)]
+    // Reading order: "one" (index 0), "two" (index 1, within item 1),
+    // "one" again (index 2, spans item 0/1's own join is irrelevant here —
+    // this one sits entirely inside item 1), "two" (index 3).
+    const ranges = computeSearchRangesPerItem(items, 'one', 1)
+    const allRanges = [...(ranges.get(0) ?? []), ...(ranges.get(1) ?? [])]
+    expect(allRanges.filter((r) => r.kind === 'search-active')).toHaveLength(1)
+    expect(allRanges.filter((r) => r.kind === 'search')).toHaveLength(1)
+  })
+
+  it('returns an empty map for a blank query', () => {
+    expect(computeSearchRangesPerItem([item('Hello', 700)], '   ', null).size).toBe(0)
+  })
+
+  it('omits an item with no match at all', () => {
+    const items = [item('Hello world.', 700)]
+    expect(computeSearchRangesPerItem(items, 'nowhere to be found', null).size).toBe(0)
+  })
+})
+
+describe('renderPdfTextLayer — cross-item search highlighting', () => {
+  it('highlights a search query that spans two pdf.js text items, same as it would for a quote', () => {
+    // jsdom doesn't implement scrollIntoView at all — renderPdfTextLayer's
+    // own "scroll the active hit into view" tail call would otherwise throw
+    // here, same as it would for any other DOM method jsdom leaves out.
+    Element.prototype.scrollIntoView ??= () => {}
+    const layer = document.createElement('div')
+    const content = {
+      items: [
+        { str: 'The quick', transform: [10, 0, 0, 10, 0, 700] },
+        { str: 'brown fox', transform: [10, 0, 0, 10, 60, 700] },
+      ],
+    }
+    const viewport = { transform: [1, 0, 0, 1, 0, 0] }
+    renderPdfTextLayer(layer, content, viewport, { searchQuery: 'quick brown', isActivePage: true, activeIndexInPage: 0, quotes: [] })
+    const marks = layer.querySelectorAll('mark.pdf-search-hit')
+    expect(marks).toHaveLength(2)
+    expect(marks[0].textContent).toBe('quick')
+    expect(marks[1].textContent).toBe('brown')
+    expect(layer.querySelectorAll('.pdf-search-hit-active')).toHaveLength(2)
   })
 })
 
